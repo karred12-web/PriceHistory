@@ -44,6 +44,9 @@ HOURLY_HOURS = int(os.environ.get("PF_HOURLY_HOURS", "48"))     # hours of hourl
 SNAP_KEEP_DAYS = int(os.environ.get("PF_SNAP_KEEP_DAYS", "14"))  # hourly scans kept in the DB
 VDAY_KEEP_DAYS = int(os.environ.get("PF_VDAY_KEEP_DAYS", "120"))  # daily variant values kept in the DB
 VD_DAYS = int(os.environ.get("PF_VD_DAYS", "30"))                # days of variant values in DataExtra.lua
+# DataExtra.lua sections to leave out, comma separated: hd, snap, sfx, info, names, tsm, hourly,
+# vd, recipes (with professions), or one house of hd/snap as "hd:110" / "snap:110". The DB keeps everything.
+EXTRA_SKIP = {p.strip() for p in os.environ.get("PF_EXTRA_SKIP", "").split(",") if p.strip()}
 OTHER_HISTORY_EVERY = 3 * 3600   # daily history of the non-main houses changes slowly
 RECIPES_EVERY = 86400
 PC_SYNC_SECS = 120               # how often Sync-PriceFeed.ps1 checks status.json on the PC
@@ -339,6 +342,7 @@ def render():
     x = [f"PriceHistory_Extra={{ts={ts},scanned={scanned},main={main},base={base},n={n},"
          f"region={lua_str(REGION)},ruleset={lua_str(set_label)},src={lua_str(CREDIT)},"
          f"tsm_ts={int(meta_get(con, 'tsm_ts', 0))},"]
+    sec = {}
     # Houses of this ruleset.
     x.append("houses={")
     for f, h in houses.items():
@@ -347,9 +351,10 @@ def render():
                  f"scanned={int(meta_get(con, f'items_ts:{h}', 0))}}},")
     x.append("},")
     # Daily history of the other houses, same base/n as Data.lua, same 4 segments.
+    sec["hd"] = len(x)
     x.append("hd={")
     for f, h in houses.items():
-        if h == main:
+        if h == main or f"hd:{h}" in EXTRA_SKIP:
             continue
         x.append(f"[{h}]={{")
         s = daily_series(con, h, base, n)
@@ -358,8 +363,11 @@ def render():
     x.append("},")
     # Latest scan of every house: base items keyed by id, variants by "id:bkey".
     # Value: "minp,mkt,med,qty,n,chg24" (chg24 = % change of mkt vs 24 h ago, may be empty).
+    sec["snap"] = len(x)
     x.append("snap={")
     for f, h in houses.items():
+        if f"snap:{h}" in EXTRA_SKIP:
+            continue
         x.append(f"[{h}]={{")
         for item, bkey, minp, mkt, med, qty, nn, chg in con.execute(
                 "SELECT item, bkey, minp, mkt, med, qty, n, chg24 FROM latest WHERE house=? ORDER BY item, bkey", (h,)):
@@ -368,20 +376,24 @@ def render():
         x.append("},")
     x.append("},")
     # Variant suffix names by bonus key: "id:bkey" -> name .. " " .. sfx[bkey].
+    sec["sfx"] = len(x)
     x.append("sfx={")
     x += [f"[{lua_str(k)}]={lua_str(v)}," for k, v in con.execute("SELECT bkey, sfx FROM sfx ORDER BY bkey")]
     x.append("},")
     # Item info: "q,ilvl,req,cls,sub,inv,icon".
+    sec["info"] = len(x)
     x.append("info={")
     for iid, q, ilvl, req, cls, sub, inv, icon in con.execute(
             "SELECT id, q, ilvl, req, cls, sub, inv, icon FROM item WHERE q IS NOT NULL ORDER BY id"):
         x.append(f'[{iid}]="{num(q)},{num(ilvl)},{num(req)},{num(cls)},{num(sub)},{num(inv)},{icon or ""}",')
     x.append("},")
     # Item names not in Data.lua (items listed only in the other houses).
+    sec["names"] = len(x)
     x.append("names={")
     x += [f"[{iid}]={lua_str(nm)}," for iid, nm in sorted(names.items()) if iid not in series and nm]
     x.append("},")
     # TSM region sales values: "sold_per_day,sale_rate,avg_sale".
+    sec["tsm"] = len(x)
     x.append("tsm={")
     for iid, spd, rate, avg in con.execute("SELECT id, spd, rate, avg FROM tsm ORDER BY id"):
         x.append(f'[{iid}]="{num(spd)},{num(rate)},{num(avg)}",')
@@ -390,6 +402,7 @@ def render():
     # Per item "mkt;qty;minp", one value per hour from hbase, 0 = not listed / no scan that hour.
     hlast, hfirst = con.execute("SELECT MAX(hour), MIN(hour) FROM snap WHERE house=?", (main,)).fetchone()
     hs = {}
+    sec["hourly"] = len(x)
     if hlast:
         hbase = max(hlast - (HOURLY_HOURS - 1) * 3600, hfirst)
         hn = (hlast - hbase) // 3600 + 1
@@ -408,6 +421,7 @@ def render():
     # Variants are listed sporadically, so this one is sparse: per "id:bkey"
     # "day:lows:mkt:qty,day:lows:mkt:qty,..." (day numbers as in Data.lua; mkt and qty
     # averaged over the day's scans).
+    sec["vd"] = len(x)
     x.append(f"vd={{house={main},")
     vs = {}
     for item, bkey, day, minp, ms, qs, sc in con.execute(
@@ -418,6 +432,7 @@ def render():
     x.append("},")
     # Recipes of every profession.
     rj = json.loads(meta_get(con, "recipes_json", '{"recipes":[],"professions":{}}'))
+    sec["recipes"] = len(x)
     x.append("professions={" + ",".join(f"[{lua_str(k)}]={lua_str(v)}" for k, v in rj["professions"].items()) + "},")
     x.append("recipes={")
     for r in rj["recipes"]:
@@ -430,7 +445,14 @@ def render():
             if r.get(k) is not None:
                 fields.append(f"{lk}={r[k]}")
         x.append("{" + ",".join(fields) + "},")
-    x.append("}}\n")
+    x.append("},")
+    sec["end"] = len(x)
+    # Drop skipped sections (each is a contiguous run of lines), last first so indexes hold.
+    order = sorted((i, k) for k, i in sec.items())
+    for (i, k), (j, _) in reversed(list(zip(order, order[1:]))):
+        if k in EXTRA_SKIP:
+            del x[i:j]
+    x.append("}\n")
     size_extra = write_atomic("DataExtra.lua", "\n".join(x))
     con.close()
 
@@ -439,7 +461,7 @@ def render():
               "rendered": ts, "scanned": scanned, "next": nxt, "every": EVERY,
               "files": {"Data.lua": size_main, "DataExtra.lua": size_extra},
               "houses": houses, "variants": len(vs), "hourly_items": len(hs),
-              "recipes": len(rj["recipes"]),
+              "recipes": len(rj["recipes"]), "extra_skip": sorted(EXTRA_SKIP),
               "credit": "Data by Umbral Market", "home": "https://umbralmarket.com/forever"}
     tmp = os.path.join(OUT_DIR, ".status.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:

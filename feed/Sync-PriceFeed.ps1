@@ -27,10 +27,12 @@ try {
   $total = 0
   foreach ($name in $files.Keys) {
     $tmp = Join-Path $AddonDir ".$name.download"
-    Invoke-WebRequest -Uri "$Feed/$name" -OutFile $tmp -UseBasicParsing -TimeoutSec 120
+    $resp = Invoke-WebRequest -Uri "$Feed/$name" -OutFile $tmp -UseBasicParsing -TimeoutSec 120 -PassThru
     $size = (Get-Item $tmp).Length
     $text = [IO.File]::ReadAllText($tmp)
-    if ($size -lt 100KB -or -not $text.StartsWith("$($files[$name])={") -or -not $text.TrimEnd().EndsWith("}}")) {
+    $len = $resp.Headers["Content-Length"]
+    if ($size -lt 100KB -or ($len -and [int64]$len -ne $size) -or
+        -not $text.StartsWith("$($files[$name])={") -or -not $text.TrimEnd().EndsWith("}")) {
       throw "$name download looks incomplete ($size bytes), keeping the current files"
     }
     $total += $size
