@@ -10,8 +10,9 @@ param(
   [switch]$Force
 )
 $ErrorActionPreference = "Stop"
+# File -> global it must define. Both are replaced together only when both downloads are valid.
+$files = [ordered]@{ "Data.lua" = "PriceHistory_Data"; "DataExtra.lua" = "PriceHistory_Extra" }
 $target = Join-Path $AddonDir "Data.lua"
-$tmp = Join-Path $AddonDir ".Data.lua.download"
 $log = Join-Path $PSScriptRoot "sync.log"
 $state = Join-Path $PSScriptRoot "last-rendered.txt"
 
@@ -23,18 +24,23 @@ try {
   $last = if (Test-Path $state) { (Get-Content $state -Raw).Trim() } else { "" }
   if (-not $Force -and $rendered -eq $last -and (Test-Path $target)) { exit 0 }
 
-  Invoke-WebRequest -Uri "$Feed/Data.lua" -OutFile $tmp -UseBasicParsing -TimeoutSec 60
-  $size = (Get-Item $tmp).Length
-  $text = [IO.File]::ReadAllText($tmp)
-  if ($size -lt 100KB -or -not $text.StartsWith("PriceHistory_Data={") -or -not $text.TrimEnd().EndsWith("}}")) {
-    throw "download looks incomplete ($size bytes), keeping the current Data.lua"
+  $total = 0
+  foreach ($name in $files.Keys) {
+    $tmp = Join-Path $AddonDir ".$name.download"
+    Invoke-WebRequest -Uri "$Feed/$name" -OutFile $tmp -UseBasicParsing -TimeoutSec 120
+    $size = (Get-Item $tmp).Length
+    $text = [IO.File]::ReadAllText($tmp)
+    if ($size -lt 100KB -or -not $text.StartsWith("$($files[$name])={") -or -not $text.TrimEnd().EndsWith("}}")) {
+      throw "$name download looks incomplete ($size bytes), keeping the current files"
+    }
+    $total += $size
   }
-  Move-Item -Force $tmp $target
+  foreach ($name in $files.Keys) { Move-Item -Force (Join-Path $AddonDir ".$name.download") (Join-Path $AddonDir $name) }
   Set-Content -Path $state -Value $rendered -Encoding ascii
   $scan = if ($status.scanned) { ([DateTimeOffset]::FromUnixTimeSeconds([int64]$status.scanned)).LocalDateTime.ToString("HH:mm") } else { "?" }
-  Write-Log "updated Data.lua ($([math]::Round($size / 1MB, 1)) MB, scan of $scan, $($status.items) items)"
+  Write-Log "updated Data.lua + DataExtra.lua ($([math]::Round($total / 1MB, 1)) MB, scan of $scan, $($status.items) items)"
 } catch {
-  if (Test-Path $tmp) { Remove-Item $tmp -ErrorAction SilentlyContinue }
+  foreach ($name in $files.Keys) { Remove-Item (Join-Path $AddonDir ".$name.download") -ErrorAction SilentlyContinue }
   # Log a failure once per outage, not every 2 minutes.
   $msg = "failed: $($_.Exception.Message)"
   $prev = if (Test-Path $log) { Get-Content $log -Tail 1 } else { "" }

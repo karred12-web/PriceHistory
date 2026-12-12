@@ -5,6 +5,7 @@
 ## SavedVariables: PriceHistoryDB
 ## OptionalDeps: Auctionator
 Data.lua
+DataExtra.lua
 Utility.lua
 PriceHistory.lua
 Market.lua

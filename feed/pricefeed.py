@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Price feed engine for the PriceHistory addon (WoW: Forever).
 
-Pulls daily auction prices for one auction house from Umbral Market
-(https://umbralmarket.com/forever), keeps them in SQLite so history outlives
-Umbral's 90-day window, and renders Data.lua in the format PriceHistory.lua
-reads as its seed snapshot.
+Pulls auction data for the three auction houses (Alliance, Horde, Blackwater) of one
+ruleset from Umbral Market (https://umbralmarket.com/forever), keeps it in SQLite so
+history outlives Umbral's 90-day window, and renders two Lua files for the addon:
+
+  Data.lua       daily history of the main house (PF_FACTION) + names; the format
+                 PriceHistory.lua reads as its seed snapshot. Unchanged layout.
+  DataExtra.lua  everything else (global PriceHistory_Extra): daily history of the
+                 other two houses, the latest scan of all three houses including
+                 variants, item info, TSM sales values, hourly series of the main
+                 house (built from Umbral's hourly scans), and all recipes.
 
 Standard library only. Usage:
     pricefeed.py poll      # cheap check of /houses; fetch + render only when Umbral
                            # has published a newer scan (what the timer calls)
-    pricefeed.py fetch     # pull history (+ item names once a day) into the DB
-    pricefeed.py render    # write OUT_DIR/Data.lua and OUT_DIR/status.json
+    pricefeed.py fetch     # fetch everything now
+    pricefeed.py render    # write the Lua files and status.json from the DB
     pricefeed.py run       # fetch, then render, unconditionally
 
 Settings come from environment variables (see pricefeed.env).
@@ -26,19 +32,28 @@ import urllib.request
 
 API = "https://umbralmarket.com/api/forever/v1"
 USER_AGENT = "PriceHistory-addon-feed/1.0 (personal use)"
+FACTIONS = ("alliance", "horde", "neutral")
 
 REGION = os.environ.get("PF_REGION", "eu")
-SET = os.environ.get("PF_SET", "A")            # A=PvP B=PvE D=RP E=RP-PvP
-FACTION = os.environ.get("PF_FACTION", "horde")  # alliance | horde | neutral
+SET = os.environ.get("PF_SET", "A")              # A=PvP B=PvE D=RP E=RP-PvP
+FACTION = os.environ.get("PF_FACTION", "horde")  # main house: alliance | horde | neutral
 DB_PATH = os.environ.get("PF_DB", "/var/lib/pricefeed/prices.db")
 OUT_DIR = os.environ.get("PF_OUT", "/srv/pricefeed")
-KEEP_DAYS = int(os.environ.get("PF_KEEP_DAYS", "120"))  # days written to Data.lua
-NAMES_EVERY = int(os.environ.get("PF_NAMES_EVERY", "86400"))
-PC_SYNC_SECS = 120  # how often Sync-PriceFeed.ps1 checks status.json on the PC
+KEEP_DAYS = int(os.environ.get("PF_KEEP_DAYS", "120"))          # days of daily history in the Lua files
+HOURLY_HOURS = int(os.environ.get("PF_HOURLY_HOURS", "48"))     # hours of hourly series in DataExtra.lua
+SNAP_KEEP_DAYS = int(os.environ.get("PF_SNAP_KEEP_DAYS", "14"))  # hourly scans kept in the DB
+VDAY_KEEP_DAYS = int(os.environ.get("PF_VDAY_KEEP_DAYS", "120"))  # daily variant values kept in the DB
+VD_DAYS = int(os.environ.get("PF_VD_DAYS", "30"))                # days of variant values in DataExtra.lua
+OTHER_HISTORY_EVERY = 3 * 3600   # daily history of the non-main houses changes slowly
+RECIPES_EVERY = 86400
+PC_SYNC_SECS = 120               # how often Sync-PriceFeed.ps1 checks status.json on the PC
+EVERY = 3600                     # Blizzard publishes each house hourly
 
 # PriceHistory/Auctionator count days from local midnight 2020-01-01. Umbral days
 # start 00:00 UTC; for European time zones both land on the same day number.
 EPOCH_2020 = 1577836800
+DAY0 = datetime.date(2020, 1, 1)
+CREDIT = "Data by Umbral Market (umbralmarket.com/forever)"
 
 
 def log(msg):
@@ -48,24 +63,45 @@ def log(msg):
 def get_json(path):
     req = urllib.request.Request(API + path, headers={
         "User-Agent": USER_AGENT, "Accept-Encoding": "gzip", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=90) as r:
         body = r.read()
         if r.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
     return json.loads(body)
 
 
+# --- storage -----------------------------------------------------------------
 def db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     con = sqlite3.connect(DB_PATH)
     con.executescript("""
-        CREATE TABLE IF NOT EXISTS price (
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS price (          -- daily, base items (Umbral /history)
             house INTEGER, day INTEGER, item INTEGER,
             minp INTEGER, mkt INTEGER, med INTEGER, qty INTEGER,
             PRIMARY KEY (house, day, item)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS latest (         -- latest scan per house, base items and variants
+            house INTEGER, item INTEGER, bkey TEXT,
+            minp INTEGER, mkt INTEGER, med INTEGER, qty INTEGER, n INTEGER, chg24 REAL,
+            PRIMARY KEY (house, item, bkey)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS snap (           -- hourly scans, base items
+            house INTEGER, hour INTEGER, item INTEGER,
+            minp INTEGER, mkt INTEGER, med INTEGER, qty INTEGER, n INTEGER,
+            PRIMARY KEY (house, hour, item)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS vday (           -- daily values of variants, from hourly scans
+            house INTEGER, day INTEGER, item INTEGER, bkey TEXT,
+            minp INTEGER, mkt_sum INTEGER, qty_sum INTEGER, scans INTEGER,
+            PRIMARY KEY (house, day, item, bkey)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS sfx (bkey TEXT PRIMARY KEY, sfx TEXT);
+        CREATE TABLE IF NOT EXISTS tsm (id INTEGER PRIMARY KEY, spd REAL, rate REAL, avg INTEGER);
     """)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(item)")}
+    for c, t in (("q", "INTEGER"), ("ilvl", "INTEGER"), ("req", "INTEGER"), ("cls", "INTEGER"),
+                 ("sub", "INTEGER"), ("inv", "INTEGER"), ("icon", "TEXT")):
+        if c not in cols:
+            con.execute(f"ALTER TABLE item ADD COLUMN {c} {t}")
     return con
 
 
@@ -78,22 +114,17 @@ def meta_set(con, k, v):
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (k, str(v)))
 
 
-def house_info():
-    """(house id, set label, Blizzard publish time of the latest scan) from /houses (~1 kB)."""
+# --- fetching ----------------------------------------------------------------
+def house_set():
+    """{faction: house id}, set label, Blizzard publish time of the latest scan (~1 kB call)."""
     houses = get_json(f"/houses?region={REGION}")
     for s in houses["sets"]:
         if s["set"] == SET:
-            return s["houses"][FACTION], s["label"], int(s.get("updated") or 0)
+            return {f: s["houses"][f] for f in FACTIONS}, s["label"], int(s.get("updated") or 0)
     raise SystemExit(f"set {SET} not found in region {REGION}")
 
 
-def fetch(info=None):
-    """Store the house's daily history. Returns the Blizzard publish time it reflects."""
-    con = db()
-    house, label, _ = info or house_info()
-    meta_set(con, "house", house)
-    meta_set(con, "label", f"{REGION.upper()} {label} {FACTION.capitalize()}")
-
+def fetch_history(con, house):
     h = get_json(f"/history?region={REGION}&house={house}")
     fields = h["fields"]
     idx = [fields.index(f) for f in ("minp", "mkt", "med", "qty")]
@@ -103,42 +134,123 @@ def fetch(info=None):
         for day, v in zip(days, series):
             if v and v[idx[0]]:
                 rows.append((house, day, int(item), *(v[i] for i in idx)))
+    ts = int(h.get("ts") or 0)
     with con:
         con.executemany("INSERT OR REPLACE INTO price VALUES (?,?,?,?,?,?,?)", rows)
-        meta_set(con, "fetched", int(time.time()))
-        meta_set(con, "source_ts", int(h.get("ts") or 0))
-    log(f"history: house {house}, {len(h['items'])} items, {len(days)} days, {len(rows)} rows, "
-        f"scan {time.strftime('%H:%M', time.gmtime(int(h.get('ts') or 0)))} UTC")
-
-    if time.time() - int(meta_get(con, "names_at", 0)) >= NAMES_EVERY:
-        it = get_json(f"/items?region={REGION}&set={SET}&faction={FACTION}")
-        fi, fn, fb = it["fields"].index("id"), it["fields"].index("name"), it["fields"].index("bkey")
-        names = {}
-        for row in it["rows"]:
-            if not row[fb] and row[fn]:  # base items only, no variants
-                names[row[fi]] = row[fn]
-        with con:
-            con.executemany("INSERT OR REPLACE INTO item VALUES (?,?)", names.items())
-            meta_set(con, "names_at", int(time.time()))
-        log(f"names: {len(names)} items")
-    ts = int(meta_get(con, "source_ts", 0))
-    con.close()
+        meta_set(con, f"hist_ts:{house}", ts)
+        meta_set(con, f"hist_at:{house}", int(time.time()))
+    log(f"history {house}: {len(h['items'])} items, {len(days)} days, scan {hhmm(ts)} UTC")
     return ts
+
+
+def fetch_items(con, house, faction, main):
+    """Latest scan of one house: prices of every item and variant, plus item info and TSM."""
+    it = get_json(f"/items?region={REGION}&set={SET}&faction={faction}")
+    F = {name: i for i, name in enumerate(it["fields"])}
+    ts = int(it.get("ts") or 0)
+    hour = ts - ts % 3600
+    day = (ts - EPOCH_2020) // 86400
+    new_scan = ts > int(meta_get(con, f"items_ts:{house}", 0))
+    latest, snap, vday, info, sfx, tsm = [], [], [], {}, {}, {}
+    for r in it["rows"]:
+        iid, bkey = r[F["id"]], r[F["bkey"]] or ""
+        minp, mkt, med, qty, n = (r[F[k]] for k in ("minp", "mkt", "med", "qty", "n"))
+        latest.append((house, iid, bkey, minp, mkt, med, qty, n, r[F["chg24"]]))
+        if bkey:
+            if r[F["sfx"]]:
+                sfx[bkey] = r[F["sfx"]]
+            if new_scan and minp:
+                vday.append((house, day, iid, bkey, minp, mkt or 0, qty or 0))
+        else:
+            info[iid] = (r[F["name"]], r[F["q"]], r[F["ilvl"]], r[F["req"]], r[F["cls"]],
+                         r[F["sub"]], r[F["inv"]], r[F["icon"]])
+            if new_scan and minp:
+                snap.append((house, hour, iid, minp, mkt, med, qty, n))
+        if main and r[F["sold_per_day"]] is not None:
+            tsm[iid] = (r[F["sold_per_day"]], r[F["sale_rate"]], r[F["avg_sale"]])
+    with con:
+        con.execute("DELETE FROM latest WHERE house=?", (house,))
+        con.executemany("INSERT OR REPLACE INTO latest VALUES (?,?,?,?,?,?,?,?,?)", latest)
+        con.executemany("INSERT OR REPLACE INTO snap VALUES (?,?,?,?,?,?,?,?)", snap)
+        con.executemany("""INSERT INTO vday VALUES (?,?,?,?,?,?,?,1)
+            ON CONFLICT (house, day, item, bkey) DO UPDATE SET
+              minp=MIN(minp, excluded.minp), mkt_sum=mkt_sum+excluded.mkt_sum,
+              qty_sum=qty_sum+excluded.qty_sum, scans=scans+1""", vday)
+        con.executemany("""INSERT INTO item (id, name, q, ilvl, req, cls, sub, inv, icon)
+            VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET
+              name=excluded.name, q=excluded.q, ilvl=excluded.ilvl, req=excluded.req,
+              cls=excluded.cls, sub=excluded.sub, inv=excluded.inv, icon=excluded.icon""",
+                        [(k, *v) for k, v in info.items()])
+        con.executemany("INSERT OR REPLACE INTO sfx VALUES (?,?)", sfx.items())
+        if tsm:
+            con.executemany("INSERT OR REPLACE INTO tsm VALUES (?,?,?,?)", [(k, *v) for k, v in tsm.items()])
+            meta_set(con, "tsm_ts", int(it.get("tsm_ts") or 0))
+        if new_scan:
+            meta_set(con, f"items_ts:{house}", ts)
+        meta_set(con, f"scanned:{house}", int(it.get("scanned") or 0))
+    log(f"items {house}: {len(latest)} rows ({len(latest) - len(info)} variants), scan {hhmm(ts)} UTC"
+        + ("" if new_scan else " (already stored)"))
+    return ts
+
+
+def fetch_recipes(con):
+    r = get_json("/recipes")
+    with con:
+        meta_set(con, "recipes_json", json.dumps({"recipes": r["recipes"], "professions": r["professions"]}))
+        meta_set(con, "recipes_at", int(time.time()))
+    log(f"recipes: {len(r['recipes'])}")
+
+
+def prune(con):
+    now = int(time.time())
+    with con:
+        con.execute("DELETE FROM snap WHERE hour < ?", (now - SNAP_KEEP_DAYS * 86400,))
+        con.execute("DELETE FROM vday WHERE day < ?", ((now - EPOCH_2020) // 86400 - VDAY_KEEP_DAYS,))
+
+
+def hhmm(ts):
+    return time.strftime("%H:%M", time.gmtime(ts)) if ts else "--:--"
+
+
+def fetch(hs=None, force_all=False):
+    """Fetch what is due. Returns the oldest scan time among the data the main view needs."""
+    houses, label, _ = hs or house_set()
+    con = db()
+    main = houses[FACTION]
+    with con:
+        meta_set(con, "house", main)
+        meta_set(con, "label", f"{REGION.upper()} {label} {FACTION.capitalize()}")
+        meta_set(con, "set_label", label)
+        meta_set(con, "houses", json.dumps(houses))
+    got = []
+    for f, h in houses.items():
+        got.append(fetch_items(con, h, f, h == main))
+        due = force_all or h == main or \
+            time.time() - int(meta_get(con, f"hist_at:{h}", 0)) >= OTHER_HISTORY_EVERY
+        if due:
+            ts = fetch_history(con, h)
+            if h == main:
+                got.append(ts)
+    if force_all or time.time() - int(meta_get(con, "recipes_at", 0)) >= RECIPES_EVERY:
+        fetch_recipes(con)
+    prune(con)
+    con.close()
+    return min(got)
 
 
 def poll():
     """Fetch and render only when Umbral has a scan newer than the one we last rendered.
-    Umbral caches /history for up to 15 min, so if it still serves the older scan we
-    leave the marker alone and the next poll tries again."""
+    Umbral caches its answers for 5-15 min, so if it still serves the older scan we keep
+    the marker below the announced scan and the next poll tries again."""
     con = db()
     seen = int(meta_get(con, "rendered_scan", 0))
     con.close()
-    info = house_info()
-    if info[2] <= seen:
+    hs = house_set()
+    if hs[2] <= seen:
         return
-    got = fetch(info)
-    if got < info[2]:
-        log(f"new scan {info[2]} announced, history still at {got}; retrying next poll")
+    got = fetch(hs)
+    if got < hs[2]:
+        log(f"new scan {hhmm(hs[2])} announced, some answers still at {hhmm(got)}; retrying next poll")
         if got <= seen:
             return
     render()
@@ -148,20 +260,22 @@ def poll():
     con.close()
 
 
+# --- rendering ---------------------------------------------------------------
 def lua_str(s):
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
 
-def render():
-    con = db()
-    house = int(meta_get(con, "house", 0))
-    last = con.execute("SELECT MAX(day) FROM price WHERE house=?", (house,)).fetchone()[0]
-    if last is None:
-        raise SystemExit("no data yet, run fetch first")
-    first = con.execute("SELECT MIN(day) FROM price WHERE house=?", (house,)).fetchone()[0]
-    base = max(first, last - KEEP_DAYS + 1)
-    n = last - base + 1
+def num(v):
+    """Compact number for comma lists: ints as is, floats to 3 decimals, None as empty."""
+    if v is None:
+        return ""
+    if isinstance(v, float):
+        return ("%.3f" % v).rstrip("0").rstrip(".") if v != int(v) else str(int(v))
+    return str(v)
 
+
+def daily_series(con, house, base, n):
+    """{item: (lows, mkt, qty, med)} lists of n days from base."""
     series = {}
     for item, day, minp, mkt, qty, med in con.execute(
             "SELECT item, day, minp, mkt, qty, med FROM price WHERE house=? AND day>=? ORDER BY item",
@@ -170,56 +284,184 @@ def render():
         if s is None:
             s = series[item] = ([0] * n, [0] * n, [0] * n, [0] * n)
         i = day - base
-        s[0][i], s[1][i], s[2][i], s[3][i] = minp, max(mkt or 0, minp), qty or 0, max(med or 0, minp)
+        if 0 <= i < n:
+            s[0][i], s[1][i], s[2][i], s[3][i] = minp, max(mkt or 0, minp), qty or 0, max(med or 0, minp)
+    return series
+
+
+def series_line(key, s):
+    return f'[{key}]="' + ";".join(",".join(map(str, part)) for part in s) + '",'
+
+
+def write_atomic(name, text):
+    os.makedirs(OUT_DIR, exist_ok=True)
+    tmp = os.path.join(OUT_DIR, f".{name}.tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, os.path.join(OUT_DIR, name))
+    return os.path.getsize(os.path.join(OUT_DIR, name))
+
+
+def render():
+    con = db()
+    main = int(meta_get(con, "house", 0))
+    houses = json.loads(meta_get(con, "houses", "{}"))
+    set_label = meta_get(con, "set_label", "")
+    last = con.execute("SELECT MAX(day) FROM price WHERE house=?", (main,)).fetchone()[0]
+    if last is None:
+        raise SystemExit("no data yet, run fetch first")
+    first = con.execute("SELECT MIN(day) FROM price WHERE house=?", (main,)).fetchone()[0]
+    base = max(first, last - KEEP_DAYS + 1)
+    n = last - base + 1
     names = dict(con.execute("SELECT id, name FROM item"))
 
     ts = int(time.time())
-    scanned = int(meta_get(con, "source_ts", 0))  # Blizzard publish time of the newest scan
-    # Blizzard publishes each house hourly. Data reaches the PC some time later (Umbral's own
-    # scan, its 15-min cache, our 5-min poll, the PC's 2-min sync). That delay was ts - scanned
-    # this time, so assume the next scan arrives the same amount after the next publish.
-    every = 3600
-    delay = min(max(ts - scanned, 0), every) if scanned else 0
-    nxt = scanned + every + delay + PC_SYNC_SECS if scanned else 0
+    scanned = int(meta_get(con, f"hist_ts:{main}", 0)) or int(meta_get(con, "source_ts", 0))
+    # Data reaches the PC some time after Blizzard publishes (Umbral's own scan, its cache,
+    # our 5-min poll, the PC's 2-min sync). That delay was ts - scanned this time, so assume
+    # the next scan arrives the same amount after the next publish.
+    delay = min(max(ts - scanned, 0), EVERY) if scanned else 0
+    nxt = scanned + EVERY + delay + PC_SYNC_SECS if scanned else 0
     label = meta_get(con, "label", "")
-    out = [f"PriceHistory_Data={{base={base},n={n},house={house},label={lua_str(label)},"
-           f"ts={ts},scanned={scanned},next={nxt},every={every},src=\"Data by Umbral Market (umbralmarket.com/forever)\",\nd={{"]
+
+    # Data.lua: main house daily history + names (layout the addon already reads).
+    series = daily_series(con, main, base, n)
+    out = [f"PriceHistory_Data={{base={base},n={n},house={main},label={lua_str(label)},"
+           f"ts={ts},scanned={scanned},next={nxt},every={EVERY},src={lua_str(CREDIT)},\nd={{"]
     # Segments: daily lowest buyout ; market value (avg cheapest 15%) ; units listed ; median listing.
-    for item in sorted(series):
-        lo, hi, q, md = series[item]
-        out.append(f'[{item}]="{",".join(map(str, lo))};{",".join(map(str, hi))};{",".join(map(str, q))};{",".join(map(str, md))}",')
+    out += [series_line(item, series[item]) for item in sorted(series)]
     out.append("},\nnames={")
-    for item in sorted(series):
-        if item in names:
-            out.append(f"[{item}]={lua_str(names[item])},")
+    out += [f"[{item}]={lua_str(names[item])}," for item in sorted(series) if item in names]
     out.append("}}\n")
+    size_main = write_atomic("Data.lua", "\n".join(out))
+
+    # DataExtra.lua: everything else.
+    x = [f"PriceHistory_Extra={{ts={ts},scanned={scanned},main={main},base={base},n={n},"
+         f"region={lua_str(REGION)},ruleset={lua_str(set_label)},src={lua_str(CREDIT)},"
+         f"tsm_ts={int(meta_get(con, 'tsm_ts', 0))},"]
+    # Houses of this ruleset.
+    x.append("houses={")
+    for f, h in houses.items():
+        fl = "Blackwater" if f == "neutral" else f.capitalize()
+        x.append(f"[{h}]={{faction={lua_str(f)},label={lua_str(f'{REGION.upper()} {set_label} {fl}')},"
+                 f"scanned={int(meta_get(con, f'items_ts:{h}', 0))}}},")
+    x.append("},")
+    # Daily history of the other houses, same base/n as Data.lua, same 4 segments.
+    x.append("hd={")
+    for f, h in houses.items():
+        if h == main:
+            continue
+        x.append(f"[{h}]={{")
+        s = daily_series(con, h, base, n)
+        x += [series_line(item, s[item]) for item in sorted(s)]
+        x.append("},")
+    x.append("},")
+    # Latest scan of every house: base items keyed by id, variants by "id:bkey".
+    # Value: "minp,mkt,med,qty,n,chg24" (chg24 = % change of mkt vs 24 h ago, may be empty).
+    x.append("snap={")
+    for f, h in houses.items():
+        x.append(f"[{h}]={{")
+        for item, bkey, minp, mkt, med, qty, nn, chg in con.execute(
+                "SELECT item, bkey, minp, mkt, med, qty, n, chg24 FROM latest WHERE house=? ORDER BY item, bkey", (h,)):
+            key = f'["{item}:{bkey}"]' if bkey else f"[{item}]"
+            x.append(f'{key}="{num(minp)},{num(mkt)},{num(med)},{num(qty)},{num(nn)},{num(chg)}",')
+        x.append("},")
+    x.append("},")
+    # Variant suffix names by bonus key: "id:bkey" -> name .. " " .. sfx[bkey].
+    x.append("sfx={")
+    x += [f"[{lua_str(k)}]={lua_str(v)}," for k, v in con.execute("SELECT bkey, sfx FROM sfx ORDER BY bkey")]
+    x.append("},")
+    # Item info: "q,ilvl,req,cls,sub,inv,icon".
+    x.append("info={")
+    for iid, q, ilvl, req, cls, sub, inv, icon in con.execute(
+            "SELECT id, q, ilvl, req, cls, sub, inv, icon FROM item WHERE q IS NOT NULL ORDER BY id"):
+        x.append(f'[{iid}]="{num(q)},{num(ilvl)},{num(req)},{num(cls)},{num(sub)},{num(inv)},{icon or ""}",')
+    x.append("},")
+    # Item names not in Data.lua (items listed only in the other houses).
+    x.append("names={")
+    x += [f"[{iid}]={lua_str(nm)}," for iid, nm in sorted(names.items()) if iid not in series and nm]
+    x.append("},")
+    # TSM region sales values: "sold_per_day,sale_rate,avg_sale".
+    x.append("tsm={")
+    for iid, spd, rate, avg in con.execute("SELECT id, spd, rate, avg FROM tsm ORDER BY id"):
+        x.append(f'[{iid}]="{num(spd)},{num(rate)},{num(avg)}",')
+    x.append("},")
+    # Hourly series of the main house, from Umbral's hourly scans, last HOURLY_HOURS hours.
+    # Per item "mkt;qty;minp", one value per hour from hbase, 0 = not listed / no scan that hour.
+    hlast, hfirst = con.execute("SELECT MAX(hour), MIN(hour) FROM snap WHERE house=?", (main,)).fetchone()
+    hs = {}
+    if hlast:
+        hbase = max(hlast - (HOURLY_HOURS - 1) * 3600, hfirst)
+        hn = (hlast - hbase) // 3600 + 1
+        hours = [h for (h,) in con.execute("SELECT DISTINCT hour FROM snap WHERE house=? AND hour>=?", (main, hbase))]
+        x.append(f"hourly={{house={main},base={hbase},step=3600,n={hn},scans={len(hours)},")
+        for item, hour, mkt, qty, minp in con.execute(
+                "SELECT item, hour, mkt, qty, minp FROM snap WHERE house=? AND hour>=? ORDER BY item", (main, hbase)):
+            s = hs.get(item)
+            if s is None:
+                s = hs[item] = ([0] * hn, [0] * hn, [0] * hn)
+            i = (hour - hbase) // 3600
+            s[0][i], s[1][i], s[2][i] = mkt or 0, qty or 0, minp or 0
+        x += [series_line(item, hs[item]) for item in sorted(hs)]
+        x.append("},")
+    # Daily variant values of the main house, from our hourly scans, last VD_DAYS days.
+    # Variants are listed sporadically, so this one is sparse: per "id:bkey"
+    # "day:lows:mkt:qty,day:lows:mkt:qty,..." (day numbers as in Data.lua; mkt and qty
+    # averaged over the day's scans).
+    x.append(f"vd={{house={main},")
+    vs = {}
+    for item, bkey, day, minp, ms, qs, sc in con.execute(
+            "SELECT item, bkey, day, minp, mkt_sum, qty_sum, scans FROM vday WHERE house=? AND day>? "
+            "ORDER BY item, bkey, day", (main, last - VD_DAYS)):
+        vs.setdefault(f"{item}:{bkey}", []).append(f"{day}:{minp}:{max(round(ms / sc), minp)}:{round(qs / sc)}")
+    x += [f'[{lua_str(k)}]="{",".join(v)}",' for k, v in sorted(vs.items())]
+    x.append("},")
+    # Recipes of every profession.
+    rj = json.loads(meta_get(con, "recipes_json", '{"recipes":[],"professions":{}}'))
+    x.append("professions={" + ",".join(f"[{lua_str(k)}]={lua_str(v)}" for k, v in rj["professions"].items()) + "},")
+    x.append("recipes={")
+    for r in rj["recipes"]:
+        reag = ",".join(f"[{a}]={b}" for a, b in r.get("reagents") or [])
+        taught = ",".join(str(t) for t in r.get("taught_by") or [])
+        fields = [f"name={lua_str(r.get('name') or '')}", f"prof={lua_str(r.get('profession') or '')}",
+                  f"reagents={{{reag}}}", f"taught={{{taught}}}"]
+        for k, lk in (("recipe", "recipe"), ("spell", "spell"), ("product", "product"), ("qty", "qty"),
+                      ("skill", "skill"), ("yellow", "yellow"), ("grey", "grey")):
+            if r.get(k) is not None:
+                fields.append(f"{lk}={r[k]}")
+        x.append("{" + ",".join(fields) + "},")
+    x.append("}}\n")
+    size_extra = write_atomic("DataExtra.lua", "\n".join(x))
     con.close()
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    tmp = os.path.join(OUT_DIR, ".Data.lua.tmp")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(out))
-    os.replace(tmp, os.path.join(OUT_DIR, "Data.lua"))
-
-    day0 = datetime.date(2020, 1, 1)
-    status = {"house": house, "label": label, "items": len(series), "days": n,
-              "from": str(day0 + datetime.timedelta(days=base)),
-              "to": str(day0 + datetime.timedelta(days=last)),
-              "rendered": ts, "scanned": scanned, "next": nxt, "every": every, "credit": "Data by Umbral Market", "home": "https://umbralmarket.com/forever"}
+    status = {"house": main, "label": label, "items": len(series), "days": n,
+              "from": str(DAY0 + datetime.timedelta(days=base)), "to": str(DAY0 + datetime.timedelta(days=last)),
+              "rendered": ts, "scanned": scanned, "next": nxt, "every": EVERY,
+              "files": {"Data.lua": size_main, "DataExtra.lua": size_extra},
+              "houses": houses, "variants": len(vs), "hourly_items": len(hs),
+              "recipes": len(rj["recipes"]),
+              "credit": "Data by Umbral Market", "home": "https://umbralmarket.com/forever"}
     tmp = os.path.join(OUT_DIR, ".status.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(status, f, indent=1)
     os.replace(tmp, os.path.join(OUT_DIR, "status.json"))
-    log(f"render: {len(series)} items, {n} days ({status['from']} .. {status['to']})")
+    log(f"render: Data.lua {size_main / 1e6:.1f} MB ({len(series)} items, {n} days), "
+        f"DataExtra.lua {size_extra / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd == "poll":
         poll()
-    if cmd in ("fetch", "run"):
-        fetch()
-    if cmd in ("render", "run"):
+    elif cmd in ("fetch", "run"):
+        got = fetch(force_all=True)
+        if cmd == "run":
+            render()
+            c = db()
+            with c:
+                meta_set(c, "rendered_scan", got)
+            c.close()
+    elif cmd == "render":
         render()
-    if cmd not in ("poll", "fetch", "render", "run"):
+    else:
         raise SystemExit(__doc__)
