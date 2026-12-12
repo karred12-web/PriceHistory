@@ -118,7 +118,7 @@ local function Encode(m, today)
 end
 
 local function KeyID(key)
-  return tonumber(key) or tonumber(string.match(key or "", "^gr?:(%d+)"))
+  return tonumber(key) or tonumber(string.match(key or "", "^gr?:(%d+)")) or tonumber(string.match(key or "", "^(%d+):"))
 end
 
 -- Data sources ---------------------------------------------------------------
@@ -227,6 +227,21 @@ local function Series(key, nocache)
   if not key then return {} end
   local c = cache[key]
   if c and GetTime() - c.t < CACHE_SECS then return c.s end
+  if type(key) == "string" and key:find("^%d+:") then -- random-suffix variant from the Umbral feed
+    local out = (ns.Extra and UseFeed()) and ns.Extra.VariantDays(key) or {}
+    -- The latest scan covers every variant even before daily history exists for it.
+    local snap = ns.Extra and ns.Extra.Snap(ns.Extra.MAIN, key)
+    if snap and snap.scanned then
+      local day = math.floor((snap.scanned - DAY0) / 86400)
+      if not out[#out] or out[#out].day < day then
+        out[#out + 1] = { day = day, price = snap.mkt, low = snap.minp, med = snap.med, qty = snap.qty }
+      end
+    end
+    for _, e in ipairs(out) do e.src = "feed"; e.thin = e.low < e.price * THIN end
+    FlagOdd(out)
+    if not nocache then cache[key] = { t = GetTime(), s = out } end
+    return out
+  end
   local m = {}
   ParseAuctionator(key, m)
   if UseFeed() then ParseFeed(tonumber(key), m) end -- feed days replace Auctionator days
@@ -300,10 +315,13 @@ local function NameOf(key)
   if n then return n end
   local id = KeyID(key)
   if id then
-    n = D.names[id]
+    n = D.names[id] or (ns.Extra and ns.Extra.Name(id))
       or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
       or (GetItemInfo and GetItemInfo(id))
-    if n and not tonumber(key) then n = n .. " (variant)" end
+    if n and not tonumber(key) then
+      local sfx = ns.Extra and ns.Extra.SuffixName(key)
+      n = n .. " " .. (sfx or "(variant)")
+    end
   end
   return n or ("Item " .. tostring(key))
 end
@@ -322,6 +340,7 @@ local function QualityHex(key)
   local id = KeyID(key)
   local q = id and C_Item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
   if not q and id and GetItemInfo then q = select(3, GetItemInfo(id)) end
+  if not q and id and ns.Extra then local xi = ns.Extra.Info(id); q = xi and xi.q end
   local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
   return (c and c.hex) or "|cffffffff"
 end
@@ -329,7 +348,7 @@ end
 local function IconOf(key)
   local id = KeyID(key)
   local icon = id and ((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or (GetItemIcon and GetItemIcon(id)))
-  return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+  return icon or (id and ns.Extra and ns.Extra.Icon(id)) or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 
 local function LinkOf(key)
@@ -347,6 +366,7 @@ local function BuildNameIndex()
   end
   if DB then for key, name in pairs(DB.names) do add(key, name) end end
   for id, name in pairs(D.names) do add(tostring(id), name) end
+  if ns.Extra then for id, name in pairs(ns.Extra.Names()) do add(tostring(id), name) end end
   nameIndex, nameIndexDirty = idx, false
 end
 
@@ -370,6 +390,12 @@ end
 
 -- Auctionator keys for an item link (handles random-suffix "gr:" keys).
 local function KeyFor(link, id)
+  if link and ns.Extra and UseFeed() then
+    local lid = id or tonumber(string.match(link, "item:(%d+)"))
+    local base = lid and (D.names[lid] or ns.Extra.Name(lid) or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(lid)))
+    local vk = ns.Extra.VariantKey(link, lid, base)
+    if vk and #Series(vk) > 0 then return vk end
+  end
   local keys
   local U = Auctionator and Auctionator.Utilities
   if link and U and U.DBKeyFromLink then
@@ -465,7 +491,20 @@ local function AddInfo(tt, link, id)
   end
   if last.odd then tt:AddLine("Latest price looks like a one-off; check the auction house.", 0.7, 0.7, 0.75, true) end
   if sum.med then tt:AddDoubleLine("14-day median", Money(sum.med), 1, 1, 1, 0.8, 0.8, 0.8) end
-  if last.src == "feed" then tt:AddLine("Data by Umbral Market", 0.5, 0.5, 0.5) end
+  local E, umbral = ns.Extra, last.src == "feed"
+  local t = E and E.TSM(KeyID(key))
+  if t then
+    tt:AddDoubleLine("Sells", "~" .. ns.Market.Count(t.sold) .. "/day in region  ·  " .. math.floor(t.rate * 100 + 0.5) .. "% sell", 1, 1, 1, 0.8, 0.8, 0.8)
+    umbral = true
+  end
+  local others = E and E.OtherHouses(key) or {}
+  if #others > 0 then
+    local parts = {}
+    for _, o in ipairs(others) do parts[#parts + 1] = E.HouseName(o.house) .. " " .. Short(o.mkt) end
+    tt:AddDoubleLine("Other houses", table.concat(parts, "  "), 1, 1, 1, 0.8, 0.8, 0.8)
+    umbral = true
+  end
+  if umbral then tt:AddLine("Data by Umbral Market", 0.5, 0.5, 0.5) end
   local ok, r = pcall(ns.Market.Analyze, key)
   if ok and r then
     if r.flip then
@@ -496,10 +535,10 @@ local function HookTooltips()
 end
 
 -- Window --------------------------------------------------------------------
-local W, H = 760, 490
+local W, H = 760, 550
 local GX, GY, GW, GH = 304, -116, 440, 214 -- graph placement inside the window
-local ROWS, ROW_H = 14, 22
-local RANGES = { { "7D", 7 }, { "30D", 30 }, { "90D", 90 }, { "1Y", 365 }, { "All" } }
+local ROWS, ROW_H = 17, 22
+local RANGES = { { "48H" }, { "7D", 7 }, { "30D", 30 }, { "90D", 90 }, { "1Y", 365 }, { "All" } }
 local f
 
 local function Flat(parent, w, h, text)
@@ -634,10 +673,10 @@ local function Build()
   f.search = sb
 
   f.tabs = {}
-  local tabDefs = { { "watch", "Watch" }, { "recent", "Recent" }, { "flips", "Flips" }, { "latest", "Latest" } }
+  local tabDefs = { { "watch", "Watch" }, { "recent", "Recent" }, { "flips", "Flips" }, { "craft", "Craft" }, { "latest", "Latest" } }
   for i, def in ipairs(tabDefs) do
-    local b = Flat(f, 51, 18, def[2])
-    b:SetPoint("TOPLEFT", 16 + (i - 1) * 54, -62)
+    local b = Flat(f, 41, 18, def[2])
+    b:SetPoint("TOPLEFT", 16 + (i - 1) * 43, -62)
     b:SetScript("OnClick", function() f.search:SetText(""); f.search:ClearFocus(); SetList(def[1]) end)
     b.mode = def[1]
     f.tabs[i] = b
@@ -675,14 +714,38 @@ local function Build()
       if self.flip then
         local fl = self.flip
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Buy at or under", Money(fl.buyUnder), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine(fl.kind == "vendor" and "Vendor pays" or "Repost at", Money(fl.sell), 1, 1, 1, 1, 1, 1)
+        local E = ns.Extra
+        if fl.kind == "arb" then
+          GameTooltip:AddDoubleLine("Buy on " .. E.HouseName(fl.buyHouse) .. " at or under", Money(fl.buyUnder), 1, 1, 1, 1, 1, 1)
+          GameTooltip:AddDoubleLine("Sell on " .. E.HouseName(fl.sellHouse) .. " at", Money(fl.sell), 1, 1, 1, 1, 1, 1)
+          GameTooltip:AddLine(fl.sellHouse == E.NEUTRAL and "The neutral auction house takes a 15% cut; that's already counted."
+            or "Buy at a goblin town's neutral auction house, then post here.", 0.6, 0.6, 0.6, true)
+        else
+          GameTooltip:AddDoubleLine("Buy at or under", Money(fl.buyUnder), 1, 1, 1, 1, 1, 1)
+          GameTooltip:AddDoubleLine(fl.kind == "vendor" and "Vendor pays" or "Repost at", Money(fl.sell), 1, 1, 1, 1, 1, 1)
+        end
         GameTooltip:AddDoubleLine("Profit per item", "|cff60ff60" .. Money(fl.profit) .. "|r", 1, 1, 1, 1, 1, 1)
         GameTooltip:AddDoubleLine("Liquidity", ns.Market.LIQ_LABEL[fl.liq or 0], 1, 1, 1, 0.8, 0.8, 0.8)
         if fl.trend then GameTooltip:AddDoubleLine("Demand", fl.trend, 1, 1, 1, 0.8, 0.8, 0.8) end
         if fl.usage then GameTooltip:AddLine(fl.usage, 0.6, 0.8, 1, true) end
         if fl.supplyHigh then GameTooltip:AddLine("Supply is twice the usual, so it may take longer to sell.", 1, 0.6, 0.3, true) end
         if fl.thinNote then GameTooltip:AddLine(fl.thinNote .. "; they may already be gone.", 1, 0.55, 0.15, true) end
+      end
+      if self.craft then
+        local c, E = self.craft, ns.Extra
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(c.recipe.name .. "  (" .. E.ProfName(c.prof) .. (c.skill > 0 and (" " .. c.skill) or "") .. ")", 1, 0.82, 0)
+        for _, pt in ipairs(c.parts) do
+          GameTooltip:AddDoubleLine(pt.n .. "x " .. NameOf(tostring(pt.id)), Money(pt.price * pt.n) .. (pt.est and " (vendor)" or ""), 0.85, 0.85, 0.85, 1, 1, 1)
+        end
+        GameTooltip:AddDoubleLine("Reagents", Money(c.cost), 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Sells for", Money(c.value * c.qty) .. (c.qty ~= 1 and (" (" .. c.qty .. " made)") or ""), 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Profit after cut", "|cff60ff60" .. Money(c.profit) .. "|r", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Liquidity", ns.Market.LIQ_LABEL[c.liq or 0], 1, 1, 1, 0.8, 0.8, 0.8)
+        local rn = c.recipe.recipe and NameOf(tostring(c.recipe.recipe))
+        if rn and not rn:find("^Item %d+$") then GameTooltip:AddLine("Learned from " .. rn, 0.6, 0.6, 0.6, true) end
+        if not c.mine then GameTooltip:AddLine("Not in your professions at your skill.", 0.6, 0.6, 0.6) end
+        if c.est then GameTooltip:AddLine("(vendor) = estimated vendor price.", 0.5, 0.5, 0.5) end
       end
       GameTooltip:Show()
     end)
@@ -708,8 +771,14 @@ local function Build()
   end
   f.filters = {}
   local fdefs = {
-    { "floor", function() return "Value " .. Short(DB.opts.floor) .. "+" end,
-      function() DB.opts.floor = cycle(FLOORS, DB.opts.floor) end, "Ignore items usually worth less than this" },
+    { "floor", function()
+        if DB.opts.list == "craft" then return DB.opts.craftMine and "Mine only" or "All profs" end
+        return "Value " .. Short(DB.opts.floor) .. "+"
+      end,
+      function()
+        if DB.opts.list == "craft" then DB.opts.craftMine = not DB.opts.craftMine
+        else DB.opts.floor = cycle(FLOORS, DB.opts.floor) end
+      end, "Flips: ignore items usually worth less than this. Craft: only your professions at your skill, or all" },
     { "profit", function() return "Profit " .. Short(DB.opts.minProfit) .. "+" end,
       function() DB.opts.minProfit = cycle(PROFITS, DB.opts.minProfit) end, "Only show flips that make at least this much" },
     { "liq", function() return "Liquidity " .. (DB.opts.minLiq == 3 and "high" or DB.opts.minLiq == 2 and "med+" or "low+") end,
@@ -828,8 +897,12 @@ local function Build()
     self.col:SetWidth(math.max(1, v.bw)); self.col:Show()
     local e = v.byday[day]
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    local weekly = day < Today() - KEEP_DAILY and day % 7 == 0
-    GameTooltip:SetText((weekly and "Week of " or "") .. DayDate(day, "%a %d %b %Y"))
+    if v.hourly then
+      GameTooltip:SetText(date("%a %d %b, %H:%M", v.hbase + day * v.hstep))
+    else
+      local weekly = day < Today() - KEEP_DAILY and day % 7 == 0
+      GameTooltip:SetText((weekly and "Week of " or "") .. DayDate(day, "%a %d %b %Y"))
+    end
     if e then
       local feed = e.src == "feed"
       GameTooltip:AddDoubleLine(feed and "Market price" or "Lowest buyout", Money(e.price), 1, 1, 1, 1, 1, 1)
@@ -849,7 +922,7 @@ local function Build()
       GameTooltip:AddDoubleLine("Source", feed and "Umbral Market" or "Your Auctionator scans", 0.6, 0.6, 0.6, 0.6, 0.6, 0.6)
       if e.qty then GameTooltip:AddDoubleLine("Listed", tostring(e.qty), 1, 1, 1, 0.8, 0.8, 0.8) end
     else
-      GameTooltip:AddLine("No scan this day", 0.6, 0.6, 0.6)
+      GameTooltip:AddLine(v.hourly and "Not listed this hour" or "No scan this day", 0.6, 0.6, 0.6)
     end
     GameTooltip:Show()
   end)
@@ -866,10 +939,10 @@ local function Build()
 
   -- Insight: category, liquidity, demand, who uses it and the flip verdict.
   local ib = Line(f, "BACKGROUND", 1, 1, 1, 0.04)
-  ib:SetPoint("TOPLEFT", GX - 8, GY - GH - 62); ib:SetSize(GW + 12, 64)
+  ib:SetPoint("TOPLEFT", GX - 8, GY - GH - 62); ib:SetSize(GW + 12, 112)
   f.ins = {}
-  for i = 1, 3 do
-    local t = Text(f, i == 3 and "GameFontHighlight" or "GameFontHighlightSmall", "TOPLEFT", GX, GY - GH - 68 - (i - 1) * 18)
+  for i = 1, 6 do
+    local t = Text(f, "GameFontHighlightSmall", "TOPLEFT", GX, GY - GH - 68 - (i - 1) * 17)
     t:SetWidth(GW); t:SetJustifyH("LEFT"); t:SetWordWrap(false)
     f.ins[i] = t
   end
@@ -894,6 +967,14 @@ function UI.RefreshList()
       for _, r in ipairs(ideas) do items[#items + 1] = { key = r.key, flip = r } end
       f.empty:SetText(#items == 0 and ((AucDB() or UseFeed()) and "No flips match your filters.\n\nTry a lower value, profit or liquidity filter below." or "No price data loaded yet.") or "")
     end
+  elseif mode == "craft" then
+    if not (ns.Extra and ns.Extra.has) then
+      f.empty:SetText("Crafting needs the recipe data in DataExtra.lua from the homeserver feed.")
+    else
+      for _, c in ipairs(ns.Market.Crafts(DB.opts.craftMine)) do items[#items + 1] = { key = c.key, craft = c } end
+      f.empty:SetText(#items == 0 and (DB.opts.craftMine and "No profitable crafts in your professions with these filters.\n\nTry All profs, or lower the profit or liquidity filter."
+        or "No profitable crafts match your filters.") or "")
+    end
   elseif mode == "latest" then
     local sort = DB.opts.snapSort or "moves"
     local list, total = ns.Market.Snapshot(sort, UI.RefreshList)
@@ -912,7 +993,7 @@ function UI.RefreshList()
     table.sort(items, function(a, b) return a.name < b.name end)
     f.empty:SetText(#items == 0 and "Your watchlist is empty.\n\nOpen an item and click |cffffd100+ Watch|r, or right-click it in any list." or "")
   end
-  for _, b in ipairs(f.filters) do b:SetShown(q == "" and mode == "flips"); b.refresh() end
+  for _, b in ipairs(f.filters) do b:SetShown(q == "" and (mode == "flips" or mode == "craft")); b.refresh() end
   for _, b in ipairs(f.sorts) do
     b:SetShown(q == "" and mode == "latest"); b:SetSelected(b.mode == (DB.opts.snapSort or "moves"))
   end
@@ -922,11 +1003,11 @@ function UI.RefreshList()
   for i, r in ipairs(f.rows) do
     local it = items[i + f.offset]
     if it then
-      r.key, r.flip = it.key, it.flip
+      r.key, r.flip, r.craft = it.key, it.flip, it.craft
       r.icon:SetTexture(IconOf(it.key))
       r.name:SetText(QualityHex(it.key) .. NameOf(it.key) .. "|r")
-      if it.flip then
-        r.right:SetText("|cff60ff60+" .. Short(it.flip.profit) .. "|r")
+      if it.flip or it.craft then
+        r.right:SetText("|cff60ff60+" .. Short((it.flip or it.craft).profit) .. "|r")
       elseif it.snap then
         local sn = it.snap
         if it.sort == "supply" then r.right:SetText((sn.qtyNow or 0) .. " · " .. Short(sn.price))
@@ -938,7 +1019,7 @@ function UI.RefreshList()
       r.sel:SetShown(it.key == f.key)
       r:Show()
     else
-      r.key, r.flip = nil, nil
+      r.key, r.flip, r.craft = nil, nil, nil
       r:Hide()
     end
   end
@@ -953,15 +1034,10 @@ function UI.Draw()
   g.med:Hide(); g.medLab:Hide(); g.col:Hide(); g.view = nil; g.hover = nil
   g.x1:SetText(""); g.x2:SetText(""); g.x3:SetText("")
   for i = 1, 5 do f.stats[i]:SetText("-") end
-  for i = 1, 3 do f.ins[i]:SetText("") end
+  for i = 1, 6 do f.ins[i]:SetText("") end
   if key then
-    local ok, r = pcall(ns.Market.Analyze, key)
-    if ok and r then
-      local l1, l2, l3 = ns.Market.Describe(r)
-      f.ins[1]:SetText(GREY .. l1 .. "|r")
-      f.ins[2]:SetText(l2 ~= "" and ("|cff99ccff" .. l2 .. "|r") or (r.liqWhy and (GREY .. "Liquidity: " .. r.liqWhy .. "|r") or ""))
-      f.ins[3]:SetText((r.flip and "|cff60ff60" or "|cffcccccc") .. l3 .. "|r")
-    end
+    local ok, lines = pcall(ns.Market.Insight, key)
+    if ok and lines then for i, l in ipairs(lines) do f.ins[i]:SetText(l) end end
   end
 
   if not key then
@@ -986,10 +1062,24 @@ function UI.Draw()
   end
 
   local today = Today()
-  local days
-  for _, r in ipairs(RANGES) do if r[1] == DB.opts.range then days = r[2] end end
-  local from = days and (today - days + 1) or (s[1] and s[1].day or today)
-  local to = math.max(today, s[#s] and s[#s].day or today)
+  local from, to, hmeta
+  if DB.opts.range == "48H" then
+    local hs
+    if tonumber(key) and ns.Extra then hs, hmeta = ns.Extra.Hourly(tonumber(key)) end
+    if not (ns.Extra and ns.Extra.Active()) then
+      g.msg:SetText("Hourly prices come from the Umbral feed.\nSwitch the data source to Umbral to see them."); g.msg:Show(); return
+    end
+    if not hmeta or (hmeta.n or 0) == 0 or not hs or #hs == 0 then
+      g.msg:SetText("No hourly prices for this item yet.\nThe feed keeps up to 48 hours from its first hourly scan."); g.msg:Show(); return
+    end
+    s = hs
+    from, to = math.max(0, hmeta.n - 48), hmeta.n - 1
+  else
+    local days
+    for _, r in ipairs(RANGES) do if r[1] == DB.opts.range then days = r[2] end end
+    from = days and (today - days + 1) or (s[1] and s[1].day or today)
+    to = math.max(today, s[#s] and s[#s].day or today)
+  end
   local view, prices = {}, {}
   for _, e in ipairs(s) do
     if e.day >= from and e.day <= to then
@@ -1058,10 +1148,16 @@ function UI.Draw()
     g.medLab:SetText(Short(med)); g.medLab:Show()
   end
 
-  g.x1:SetText(DayDate(from, "%d %b"))
-  g.x2:SetText(span > 2 and DayDate(from + math.floor(span / 2), "%d %b") or "")
-  g.x3:SetText(to == today and "Today" or DayDate(to, "%d %b"))
-  g.view = { from = from, span = span, bw = bw, byday = byday, med = med }
+  if hmeta then
+    local function hl(i) return date("%H:%M", hmeta.base + i * hmeta.step) end
+    g.x1:SetText(hl(from)); g.x2:SetText(span > 2 and hl(from + math.floor(span / 2)) or ""); g.x3:SetText(hl(to))
+  else
+    g.x1:SetText(DayDate(from, "%d %b"))
+    g.x2:SetText(span > 2 and DayDate(from + math.floor(span / 2), "%d %b") or "")
+    g.x3:SetText(to == today and "Today" or DayDate(to, "%d %b"))
+  end
+  g.view = { from = from, span = span, bw = bw, byday = byday, med = med,
+    hourly = hmeta and true, hbase = hmeta and hmeta.base, hstep = hmeta and hmeta.step }
 
   local last = view[#view]
   f.stats[1]:SetText(Money(minP))
@@ -1229,6 +1325,10 @@ SlashCmdList["PRICEHISTORY"] = function(msg)
   elseif cmd == "reload" then
     if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
     return
+  elseif cmd == "craft" then
+    UI.Show()
+    f.search:SetText(""); DB.opts.list = "craft"
+    return UI.Refresh()
   elseif cmd == "latest" then
     UI.Show()
     f.search:SetText(""); DB.opts.list = "latest"
@@ -1246,7 +1346,7 @@ SlashCmdList["PRICEHISTORY"] = function(msg)
     print("  /ph <name, id or shift-clicked link>   open an item or search")
     print("  /ph flips   buy and repost ideas.  /ph dock   toggle docking at the auction house")
     print("  /ph tooltip   toggle tooltip lines.  /ph sync   archive Auctionator data now")
-    print("  /ph latest   latest snapshot.  /ph source   switch Umbral/Auctionator data.  /ph reload")
+    print("  /ph latest   latest snapshot.  /ph craft   crafting margins.  /ph source   switch Umbral/Auctionator data.  /ph reload")
     return
   end
   if msg:find("|Hitem:") then return OpenLink(msg) end
@@ -1322,6 +1422,7 @@ local function InitDB()
   if DB.opts.dock == nil then DB.opts.dock = true end
   DB.opts.source = DB.opts.source or "external"
   DB.opts.snapSort = DB.opts.snapSort or "moves"
+  if DB.opts.craftMine == nil then DB.opts.craftMine = false end
 end
 
 -- v1 recorded prices of hovered items in DB.live; fold them into the archive.

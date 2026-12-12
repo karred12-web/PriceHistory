@@ -1,6 +1,6 @@
 -- Headless test of the PriceHistory addon under Lua 5.1 with a mocked WoW API.
 -- Usage: lua5.1 test.lua <addon dir> <Data.lua>
-local ADDON_DIR, DATA = arg[1], arg[2]
+local ADDON_DIR, DATA, EXTRA = arg[1], arg[2], arg[3]
 
 -- Generic widget: unknown methods are no-ops; a few keep state.
 local Obj = {}
@@ -84,6 +84,8 @@ C_Item = {
 }
 GetItemInfo = function(id) return NAMES[id], nil, 1, nil, nil, nil, nil, nil, nil, nil, 0 end
 ITEM_QUALITY_COLORS = {}
+GetProfessions = function() return 1, 2 end
+GetProfessionInfo = function(i) if i == 1 then return "Alchemy", nil, 300 else return "Herbalism", nil, 300 end end
 
 -- Mock Auctionator for Dreamfoil only: a one-off cheap listing in some scans on day 2534
 -- (l far below h) and a whole odd day on 2530 (all scans cheap).
@@ -104,10 +106,14 @@ local function load(path)
   local fn = assert(loadfile(path))
   fn("PriceHistory", ns)
 end
+local t0 = os.clock()
 load(DATA)
 for id, name in pairs(PriceHistory_Data.names) do NAMES[id] = name end
+if EXTRA then load(EXTRA); for id, name in pairs(PriceHistory_Extra.names or {}) do NAMES[id] = NAMES[id] or name end end
+print(string.format("data files loaded in %.2fs, Lua memory %.0f MB", os.clock() - t0, collectgarbage("count") / 1024))
 load(ADDON_DIR .. "/Utility.lua")
 load(ADDON_DIR .. "/PriceHistory.lua")
+load(ADDON_DIR .. "/Extra.lua")
 load(ADDON_DIR .. "/Market.lua")
 
 local ev
@@ -196,4 +202,60 @@ for id in pairs(ns.Data.d) do
   if last then n = n + 1; if last.thin then thin = thin + 1 end; if last.odd then odd = odd + 1 end end
 end
 print(string.format("  %d items; latest day thin (few cheap units): %d; odd: %d", n, thin, odd))
+
+print("== Insight panel")
+for _, key in ipairs({ "13463", "13444", "12360" }) do
+  print("  -- " .. (NAMES[tonumber(key)] or key))
+  for _, l in ipairs(ns.Market.Insight(key)) do print("    " .. l) end
+end
+
+print("== Cross-house flips in the idea list")
+local arbs = 0
+for _, r in ipairs(ns.Market.Ideas()) do
+  if r.kind == "arb" then
+    arbs = arbs + 1
+    if arbs <= 5 then
+      print(string.format("  %-30s buy on %-10s <= %-9s sell on %-10s at %-9s +%s", NAMES[r.id] or r.key,
+        ns.Extra.HouseName(r.buyHouse), g(r.buyUnder), ns.Extra.HouseName(r.sellHouse), g(r.sell), g(r.profit)))
+    end
+  end
+end
+print("  cross-house ideas:", arbs)
+
+print("== Crafts")
+local all, mine = ns.Market.Crafts(false), ns.Market.Crafts(true)
+print("  profitable crafts: all " .. #all .. ", mine (Alchemy/Herbalism 300) " .. #mine)
+for i = 1, math.min(5, #mine) do
+  local c = mine[i]
+  print(string.format("  %-30s %-12s cost %-8s sells %-8s +%-8s liq %s%s", c.recipe.name, c.prof, g(c.cost), g(c.value * c.qty), g(c.profit), ns.Market.LIQ_LABEL[c.liq], c.est and " (vendor est)" or ""))
+end
+SlashCmdList.PRICEHISTORY("craft")
+print("  craft tab first row:", f.rows[1].name:GetText(), f.rows[1].right:GetText(), " filter:", f.filters[1].text:GetText())
+f.rows[1].scripts.OnEnter(f.rows[1])
+for i = math.max(1, #GameTooltip.lines - 9), #GameTooltip.lines do print("    " .. GameTooltip.lines[i]) end
+
+print("== 48H chart for Dreamfoil")
+SlashCmdList.PRICEHISTORY("13463")
+for _, b in ipairs(f.ranges) do if b.label == "48H" then b.scripts.OnClick(b) end end
+print("  graph message:", f.g.msg:IsShown() and f.g.msg:GetText() or "(graph drawn)", " x labels:", f.g.x1:GetText(), f.g.x3:GetText())
+for _, b in ipairs(f.ranges) do if b.label == "30D" then b.scripts.OnClick(b) end end
+
+print("== Random-suffix variant from a link")
+local vlink = "|cff1eff00|Hitem:10057::::::::60::::1:12718|h[" .. (NAMES[10057] or "Item") .. " of the Eagle]|h|r"
+GameTooltip.lines = {}
+GameTooltip.link = vlink
+tooltipCB(GameTooltip, { id = 10057 })
+for _, l in ipairs(GameTooltip.lines) do print("  " .. l) end
+GameTooltip.link = nil
+
+print("== Tooltip with sales and other houses (Dreamfoil)")
+GameTooltip.lines = {}
+tooltipCB(GameTooltip, { id = 13463 })
+for _, l in ipairs(GameTooltip.lines) do print("  " .. l) end
+
+print("== Auctionator mode hides external data")
+SlashCmdList.PRICEHISTORY("source auctionator")
+print("  TSM:", tostring(ns.Extra.TSM(13463)), " other houses:", #ns.Extra.OtherHouses("13463"))
+SlashCmdList.PRICEHISTORY("source external")
+print(string.format("Lua memory at end %.0f MB", collectgarbage("count") / 1024))
 print("OK")
