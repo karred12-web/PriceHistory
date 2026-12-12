@@ -523,16 +523,21 @@ function M.Ideas(callback)
   Run(callback)
 end
 
+-- The last pass's results without starting a new one (nil when there's none yet).
+function M.Peek() return ideas, snapshot, running end
+
 -- Latest snapshot sorted by mode: "moves" (biggest change vs the usual price, items worth at least
--- the value floor), "value" (most expensive) or "supply" (most units listed).
+-- the value floor and liquid enough), "up" and "down" (the same, one direction only),
+-- "value" (most expensive) or "supply" (most units listed).
 function M.Snapshot(mode, callback)
   if not snapshot then Run(callback); return nil end
   local opts = M.Options()
   local floor, minLiq = opts.floor, opts.minLiq
   local list = {}
   for _, r in ipairs(snapshot) do
-    if mode == "moves" then
-      if r.move and r.fair >= floor and (r.liq or 0) >= minLiq then list[#list + 1] = r end
+    if mode == "moves" or mode == "up" or mode == "down" then
+      if r.move and r.fair >= floor and (r.liq or 0) >= minLiq
+        and (mode == "moves" or (mode == "up") == (r.move > 0)) then list[#list + 1] = r end
     elseif mode == "supply" then
       if r.qtyNow then list[#list + 1] = r end
     elseif not r.odd then
@@ -541,6 +546,8 @@ function M.Snapshot(mode, callback)
   end
   local cmp = {
     moves = function(a, b) return math.abs(a.move) > math.abs(b.move) end,
+    up = function(a, b) return a.move > b.move end,
+    down = function(a, b) return a.move < b.move end,
     supply = function(a, b) return a.qtyNow > b.qtyNow end,
     value = function(a, b) return (a.price or 0) > (b.price or 0) end,
   }
@@ -549,70 +556,29 @@ function M.Snapshot(mode, callback)
   return list, #snapshot
 end
 
--- Lines for the item tooltip and detail view.
-function M.Describe(r)
-  if not r then return nil end
-  local DB = ns.GetDB()
-  local parts = { r.info.label or "Item" }
-  if r.liq then parts[#parts + 1] = "liquidity " .. LIQ_LABEL[r.liq]:lower() end
-  if r.trend then parts[#parts + 1] = "demand " .. r.trend:lower() end
-  local line1 = table.concat(parts, " · ")
-  local line2 = r.usage or (r.trendWhy and (r.trendWhy:gsub("^%l", string.upper))) or ""
-  local line3 = r.verdict or ""
-  if r.flip and r.profit then
-    line3 = line3 .. "  |cff60ff60+" .. ns.Short(r.profit) .. (r.kind == "vendor" and " each|r" or " after cut|r")
-  end
-  return line1, line2, line3
-end
-
--- Up to six lines for the detail view: what it is, who uses it, how it sells,
--- other houses, crafting, and the verdict.
-local GREY, BLUE = "|cff888888", "|cff99ccff"
-function M.Insight(key)
-  local E = ns.Extra
-  local id = ns.KeyID(key)
-  local lines = {}
+-- Selling and buying advice for one item, for the auction house panel.
+--   post      the price to list at: just under today's market price, or under the usual price
+--             when today's price is an outlier
+--   buyUnder  the most to pay to resell at the usual price with your minimum profit and return
+--   wait      today's price is well under the usual one, so selling later may pay more
+-- nil when there's no price at all.
+function M.Advice(key)
   local r = tonumber(key) and M.Analyze(key) or nil
-  if r then
-    local l1, l2 = M.Describe(r)
-    lines[#lines + 1] = GREY .. l1 .. "|r"
-    local use = r.usage
-    local used = not use and E and E.UsedIn(id)
-    if used then
-      local names = {}
-      for i = 1, math.min(3, #used) do names[i] = used[i].name end
-      use = "Reagent in " .. #used .. " recipe" .. (#used > 1 and "s" or "") .. ": " .. table.concat(names, ", ") .. (#used > 3 and ", ..." or "")
-    end
-    if use then lines[#lines + 1] = BLUE .. use .. "|r"
-    elseif l2 ~= "" then lines[#lines + 1] = BLUE .. l2 .. "|r" end
+  if not r then return nil end
+  local s = ns.Series(key)
+  local last = s[#s]
+  local base = (last and not last.odd) and last.price or r.fair
+  if not base then return nil end
+  local post = math.floor(base * UNDERCUT)
+  local a = { post = post, proceeds = math.floor(post * (1 - AH_CUT)), fair = r.fair, now = last and last.price,
+    vendor = M.VendorPrice(r.id), trend = r.trend, liq = r.liq, r = r }
+  if r.fair then
+    local resale = math.floor(r.fair * (r.factor or 1) * UNDERCUT) * (1 - AH_CUT)
+    local opts = M.Options()
+    local bu = math.floor(math.min(resale - opts.minProfit, resale / (1 + MIN_ROI)))
+    a.buyUnder = bu > 0 and bu or nil
+    a.wait = base < r.fair * 0.85
   end
-  local t = E and E.TSM(id)
-  if t then
-    lines[#lines + 1] = "Sells ~" .. Count(t.sold) .. " a day across the region (TSM)  ·  " .. math.floor(t.rate * 100 + 0.5)
-      .. "% of auctions sell" .. (t.avg and ("  ·  avg " .. ns.Short(t.avg)) or "")
-  end
-  local others = E and E.OtherHouses(key) or {}
-  if #others > 0 then
-    local here = E.Snap(E.MAIN, key)
-    local cur = here and here.mkt or (r and r.price)
-    local parts = {}
-    for _, o in ipairs(others) do
-      parts[#parts + 1] = E.HouseName(o.house) .. " " .. ns.Short(o.mkt) .. (cur and cur > 0 and (" " .. ns.Pct(o.mkt / cur - 1)) or "")
-    end
-    lines[#lines + 1] = "Other houses: " .. table.concat(parts, "   ")
-  end
-  local c = id and M.CraftFor(id)
-  if c then
-    lines[#lines + 1] = "Craft (" .. (E.ProfName(c.prof) or "?") .. (c.skill > 0 and (" " .. c.skill) or "") .. "): reagents "
-      .. ns.Short(c.cost) .. (c.est and "*" or "") .. ", sells " .. ns.Short(c.value * c.qty) .. "  "
-      .. (c.profit >= 0 and ("|cff60ff60+" .. ns.Short(c.profit)) or ("|cffff6060-" .. ns.Short(-c.profit))) .. "|r"
-  end
-  if r then
-    local best = r.arb and (not r.flip or r.arb.profit > (r.profit or 0)) and r.arb or r
-    local v = best.verdict or ""
-    if best.flip and best.profit then v = v .. "  |cff60ff60+" .. ns.Short(best.profit) .. "|r" end
-    lines[#lines + 1] = (best.flip and "|cff60ff60" or "|cffcccccc") .. v .. "|r"
-  end
-  while #lines > 6 do table.remove(lines, #lines - 1) end -- keep the verdict last
-  return lines
+  return a
 end
+M.AH_CUT, M.NEUTRAL_CUT = AH_CUT, NEUTRAL_CUT
