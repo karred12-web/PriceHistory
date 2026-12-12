@@ -7,3 +7,8 @@ __pycache__/
 *.pyc
 .vscode/
 .idea/
+# Tray app build output and its local data when run from source
+app/.venv/
+app/build/
+app/dist/
+app/data/
