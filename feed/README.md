@@ -2,6 +2,8 @@
 
 Fetches WoW: Forever auction prices from Umbral Market on the homeserver, then copies them into the addon on this PC.
 
+The same engine also runs on the PC alone, as the tray app in `app/` (see `app/README.md`). Run only one of the two.
+
 ```
 Umbral Market API ◄─(poll every 5 min)── CT 103 "pricefeed" (192.168.1.13)
   /houses  (~1 kB: newest scan time)  pricefeed.py poll: only when a new scan is published →

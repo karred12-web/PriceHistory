@@ -19,7 +19,8 @@ Standard library only. Usage:
     pricefeed.py render    # write the Lua files and status.json from the DB
     pricefeed.py run       # fetch, then render, unconditionally
 
-Settings come from environment variables (see pricefeed.env).
+Settings come from environment variables (see pricefeed.env), or from configure()
+when another program (the Windows tray app in app/) imports this module.
 """
 import datetime
 import gzip
@@ -39,6 +40,7 @@ SET = os.environ.get("PF_SET", "A")              # A=PvP B=PvE D=RP E=RP-PvP
 FACTION = os.environ.get("PF_FACTION", "horde")  # main house: alliance | horde | neutral
 DB_PATH = os.environ.get("PF_DB", "/var/lib/pricefeed/prices.db")
 OUT_DIR = os.environ.get("PF_OUT", "/srv/pricefeed")
+STATUS_DIR = os.environ.get("PF_STATUS_DIR", "") or OUT_DIR    # where status.json goes
 KEEP_DAYS = int(os.environ.get("PF_KEEP_DAYS", "120"))          # days of daily history in the Lua files
 HOURLY_HOURS = int(os.environ.get("PF_HOURLY_HOURS", "48"))     # hours of hourly series in DataExtra.lua
 SNAP_KEEP_DAYS = int(os.environ.get("PF_SNAP_KEEP_DAYS", "14"))  # hourly scans kept in the DB
@@ -49,7 +51,7 @@ VD_DAYS = int(os.environ.get("PF_VD_DAYS", "30"))                # days of varia
 EXTRA_SKIP = {p.strip() for p in os.environ.get("PF_EXTRA_SKIP", "").split(",") if p.strip()}
 OTHER_HISTORY_EVERY = 3 * 3600   # daily history of the non-main houses changes slowly
 RECIPES_EVERY = 86400
-PC_SYNC_SECS = 120               # how often Sync-PriceFeed.ps1 checks status.json on the PC
+PC_SYNC_SECS = int(os.environ.get("PF_SYNC_SECS", "120"))  # how often Sync-PriceFeed.ps1 checks status.json
 EVERY = 3600                     # Blizzard publishes each house hourly
 
 # PriceHistory/Auctionator count days from local midnight 2020-01-01. Umbral days
@@ -57,6 +59,22 @@ EVERY = 3600                     # Blizzard publishes each house hourly
 EPOCH_2020 = 1577836800
 DAY0 = datetime.date(2020, 1, 1)
 CREDIT = "Data by Umbral Market (umbralmarket.com/forever)"
+
+
+class FeedError(Exception):
+    """A problem a caller can report and retry later (bad settings, no data yet)."""
+
+
+def configure(**settings):
+    """Override module settings by name (REGION, SET, FACTION, DB_PATH, OUT_DIR, STATUS_DIR,
+    KEEP_DAYS, EXTRA_SKIP, PC_SYNC_SECS, ...). For programs that import this module."""
+    g = globals()
+    for k, v in settings.items():
+        if k not in g or not k.isupper():
+            raise KeyError(k)
+        g[k] = set(v) if k == "EXTRA_SKIP" else v
+    if "OUT_DIR" in settings and "STATUS_DIR" not in settings:
+        g["STATUS_DIR"] = settings["OUT_DIR"]
 
 
 def log(msg):
@@ -124,7 +142,7 @@ def house_set():
     for s in houses["sets"]:
         if s["set"] == SET:
             return {f: s["houses"][f] for f in FACTIONS}, s["label"], int(s.get("updated") or 0)
-    raise SystemExit(f"set {SET} not found in region {REGION}")
+    raise FeedError(f"set {SET} not found in region {REGION}")
 
 
 def fetch_history(con, house):
@@ -244,23 +262,36 @@ def fetch(hs=None, force_all=False):
 def poll():
     """Fetch and render only when Umbral has a scan newer than the one we last rendered.
     Umbral caches its answers for 5-15 min, so if it still serves the older scan we keep
-    the marker below the announced scan and the next poll tries again."""
+    the marker below the announced scan and the next poll tries again.
+    Returns render()'s status when new files were written, else None."""
     con = db()
     seen = int(meta_get(con, "rendered_scan", 0))
     con.close()
     hs = house_set()
     if hs[2] <= seen:
-        return
+        return None
     got = fetch(hs)
     if got < hs[2]:
         log(f"new scan {hhmm(hs[2])} announced, some answers still at {hhmm(got)}; retrying next poll")
         if got <= seen:
-            return
-    render()
+            return None
+    status = render()
     con = db()
     with con:
         meta_set(con, "rendered_scan", got)
     con.close()
+    return status
+
+
+def run():
+    """Fetch everything and render, unconditionally. Returns render()'s status."""
+    got = fetch(force_all=True)
+    status = render()
+    con = db()
+    with con:
+        meta_set(con, "rendered_scan", got)
+    con.close()
+    return status
 
 
 # --- rendering ---------------------------------------------------------------
@@ -296,13 +327,32 @@ def series_line(key, s):
     return f'[{key}]="' + ";".join(",".join(map(str, part)) for part in s) + '",'
 
 
-def write_atomic(name, text):
+def replace(tmp, dst):
+    """os.replace, retried: on Windows a reader (antivirus, the game at /reload) can hold
+    the target open for a moment."""
+    for attempt in range(10):
+        try:
+            return os.replace(tmp, dst)
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.5)
+
+
+def stage(name, text):
+    """Write OUT_DIR/.name.tmp; commit() moves it into place. Returns its size."""
     os.makedirs(OUT_DIR, exist_ok=True)
     tmp = os.path.join(OUT_DIR, f".{name}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    os.replace(tmp, os.path.join(OUT_DIR, name))
-    return os.path.getsize(os.path.join(OUT_DIR, name))
+    return os.path.getsize(tmp)
+
+
+def commit(*names):
+    """Replace the files staged under these names, back to back, so the addon never
+    loads a Data.lua and a DataExtra.lua from different renders."""
+    for name in names:
+        replace(os.path.join(OUT_DIR, f".{name}.tmp"), os.path.join(OUT_DIR, name))
 
 
 def render():
@@ -312,7 +362,7 @@ def render():
     set_label = meta_get(con, "set_label", "")
     last = con.execute("SELECT MAX(day) FROM price WHERE house=?", (main,)).fetchone()[0]
     if last is None:
-        raise SystemExit("no data yet, run fetch first")
+        raise FeedError("no data yet, run fetch first")
     first = con.execute("SELECT MIN(day) FROM price WHERE house=?", (main,)).fetchone()[0]
     base = max(first, last - KEEP_DAYS + 1)
     n = last - base + 1
@@ -336,7 +386,7 @@ def render():
     out.append("},\nnames={")
     out += [f"[{item}]={lua_str(names[item])}," for item in sorted(series) if item in names]
     out.append("}}\n")
-    size_main = write_atomic("Data.lua", "\n".join(out))
+    size_main = stage("Data.lua", "\n".join(out))
 
     # DataExtra.lua: everything else.
     x = [f"PriceHistory_Extra={{ts={ts},scanned={scanned},main={main},base={base},n={n},"
@@ -453,8 +503,9 @@ def render():
         if k in EXTRA_SKIP:
             del x[i:j]
     x.append("}\n")
-    size_extra = write_atomic("DataExtra.lua", "\n".join(x))
+    size_extra = stage("DataExtra.lua", "\n".join(x))
     con.close()
+    commit("Data.lua", "DataExtra.lua")
 
     status = {"house": main, "label": label, "items": len(series), "days": n,
               "from": str(DAY0 + datetime.timedelta(days=base)), "to": str(DAY0 + datetime.timedelta(days=last)),
@@ -463,27 +514,31 @@ def render():
               "houses": houses, "variants": len(vs), "hourly_items": len(hs),
               "recipes": len(rj["recipes"]), "extra_skip": sorted(EXTRA_SKIP),
               "credit": "Data by Umbral Market", "home": "https://umbralmarket.com/forever"}
-    tmp = os.path.join(OUT_DIR, ".status.json.tmp")
+    os.makedirs(STATUS_DIR, exist_ok=True)
+    tmp = os.path.join(STATUS_DIR, ".status.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(status, f, indent=1)
-    os.replace(tmp, os.path.join(OUT_DIR, "status.json"))
+    replace(tmp, os.path.join(STATUS_DIR, "status.json"))
     log(f"render: Data.lua {size_main / 1e6:.1f} MB ({len(series)} items, {n} days), "
         f"DataExtra.lua {size_extra / 1e6:.1f} MB")
+    return status
 
 
-if __name__ == "__main__":
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+def main(cmd):
     if cmd == "poll":
         poll()
-    elif cmd in ("fetch", "run"):
-        got = fetch(force_all=True)
-        if cmd == "run":
-            render()
-            c = db()
-            with c:
-                meta_set(c, "rendered_scan", got)
-            c.close()
+    elif cmd == "fetch":
+        fetch(force_all=True)
+    elif cmd == "run":
+        run()
     elif cmd == "render":
         render()
     else:
         raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1] if len(sys.argv) > 1 else "run")
+    except FeedError as e:
+        raise SystemExit(str(e))

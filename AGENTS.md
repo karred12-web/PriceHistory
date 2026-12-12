@@ -1,6 +1,6 @@
 # Working on Price History
 
-A WoW: Forever addon (Lua 5.1, interface 16001) plus a homeserver price feed. `README.md` covers what it does for players; this file covers how to change it safely.
+A WoW: Forever addon (Lua 5.1, interface 16001) plus its price feed, which runs either on the homeserver or as a Windows tray app on the PC. `README.md` covers what it does for players; this file covers how to change it safely.
 
 ## Making a change
 
@@ -44,6 +44,13 @@ There's no Lua on the PC. The pricefeed container has `lua5.1` and the live feed
 tar -cf - PriceHistory.lua Market.lua Utility.lua Extra.lua -C tools test.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /srv/pricefeed/Data.lua /srv/pricefeed/DataExtra.lua'"
 ```
 
+When the PC tray app is the feed, `/srv/pricefeed` goes stale. Send the installed files along and test those instead:
+
+```sh
+A="/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/PriceHistory"
+tar -cf - PriceHistory.lua Market.lua Utility.lua Extra.lua -C tools test.lua -C "$A" Data.lua DataExtra.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /tmp/phtest/Data.lua /tmp/phtest/DataExtra.lua'"
+```
+
 `tools/test.lua` mocks the WoW API:
 - Widget methods (capitalized names) are no-ops unless the mock defines them, so the addon's own lowercase fields read as `nil`.
 - `C_Timer` runs synchronously.
@@ -56,16 +63,20 @@ Add the mock function (in the style of the others) whenever the addon starts usi
 
 The game copy lives in `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\PriceHistory\`:
 - Copy the addon files there, after saving the installed versions to a backup folder.
-- Leave `Data.lua` and `DataExtra.lua` in that folder alone; the feed sync owns them.
+- Leave `Data.lua` and `DataExtra.lua` in that folder alone; the feed owns them (the tray app, or the homeserver sync task).
 - WoW reads data files only when the UI loads (`/reload`). A new `.toc` entry needs a full client restart.
 
 ## The feed
 
-`feed/` fetches Umbral Market on CT 103 (`ssh homeserver`, then `pct exec 103`) and syncs to the PC every 2 minutes. Before reading or changing the `Data.lua` or `DataExtra.lua` formats, read `feed/README.md`.
+`feed/pricefeed.py` fetches Umbral Market and renders both Lua files. It runs in one of two places, never both at once:
+- **PC tray app** (`app/`, see `app/README.md`): `PriceHistoryFeed.exe` imports `pricefeed.py` and writes straight into the addon folder. Rebuild with `app/build.ps1` after changing either file.
+- **Homeserver**: CT 103 (`ssh homeserver`, then `pct exec 103`) renders to `/srv/pricefeed`, and the PC's `PriceHistory feed sync` task copies the files every 2 minutes.
+
+Before reading or changing the `Data.lua` or `DataExtra.lua` formats, read `feed/README.md`. `pricefeed.py` stays standard-library only and keeps working from environment variables on the server; the tray app sets the same settings with `pricefeed.configure()`.
 
 - Format changes stay backward compatible with the installed addon. Deploy a feed change only after the addon that reads it is installed.
 - Field names are stable. `next` and `every` live in `Data.lua`, and the header countdown reads them.
-- Unused `DataExtra.lua` sections are dropped with `PF_EXTRA_SKIP` in `/etc/pricefeed.env` (currently `hd:110`). Before using a section, check it isn't skipped there.
+- Unused `DataExtra.lua` sections are dropped with `PF_EXTRA_SKIP` in `/etc/pricefeed.env`, or the tray app's "Leave out of DataExtra.lua" setting (both currently `hd:110`). Before using a section, check it isn't skipped there.
 - When another Claude session is working on `feed/`, it owns those files: coordinate with it through messages and leave its edits to it.
 
 ## Auctionator internals used
