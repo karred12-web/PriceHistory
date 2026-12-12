@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Umbral Market for a new WoW Forever scan; fetch and render Data.lua when there is one
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pricefeed
+EnvironmentFile=/etc/pricefeed.env
+ExecStart=/usr/bin/python3 -I /opt/pricefeed/pricefeed.py poll

@@ -1,0 +1,9 @@
+# Backups and in-flight downloads made by the feed sync
+*.bak
+.Data.lua.download
+sync.log
+# Python / editor clutter
+__pycache__/
+*.pyc
+.vscode/
+.idea/

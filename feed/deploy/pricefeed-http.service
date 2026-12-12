@@ -1,0 +1,11 @@
+[Unit]
+Description=Serve the PriceHistory Data.lua feed on the LAN
+After=network.target
+
+[Service]
+User=pricefeed
+ExecStart=/usr/bin/python3 -I -m http.server 8080 --bind 0.0.0.0 --directory /srv/pricefeed
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

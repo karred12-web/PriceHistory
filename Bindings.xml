@@ -1,0 +1,5 @@
+<Bindings>
+  <Binding name="PRICEHISTORY_TOGGLE" header="PRICEHISTORY">
+    PriceHistory_Toggle()
+  </Binding>
+</Bindings>

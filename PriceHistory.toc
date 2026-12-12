@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Price History
+## Notes: Price history, buy and repost ideas, item usage and demand outlook, built on your Auctionator scans.
+## Version: 3.1
+## SavedVariables: PriceHistoryDB
+## OptionalDeps: Auctionator
+Data.lua
+Utility.lua
+PriceHistory.lua
+Market.lua
