@@ -10,11 +10,16 @@
 -- copies agree over hidden addon messages to the guild (prefix "PriceHistory") on who answers.
 -- Players outside your guild don't see the claims, so a nearby one might answer a /say too:
 --   * Every copy that will answer sends a claim for the request, "C:0:<request id>", waits
---     G.WAIT seconds for the others' claims, and the claimant whose "Name-Realm" sorts first
---     answers.
+--     G.WAIT seconds for the others' claims, and the claimant whose name sorts first answers.
 --   * The asker's own copy answers at once (in the chat frame, or in guild chat) and sends
 --     "C:1:<request id>", which makes every other copy stand down.
+--   * A copy whose claim can't be sent answers anyway after a short random wait, and in guild
+--     chat mode stays quiet if another "[PH]" answer for the item shows up first.
 -- The request id is a hash of the asker and the request text, the same on every copy.
+--
+-- Names: WoW Forever's names are "First Surname" with no realm (UnitName("player") returns the
+-- first name and the surname there); other clients use "Name-Realm". Senders are used exactly as
+-- the game gives them, for whisper targets, ids and claims; a realm is never added.
 
 local ADDON, ns = ...
 local UI = ns.UI
@@ -31,20 +36,45 @@ G.ASKER_COOLDOWN = 3   -- seconds between answers to one guild member
 
 local seen, lastAsker, claims = {}, {}, {}
 
-local function Realm()
-  local r = GetNormalizedRealmName and GetNormalizedRealmName()
-  if not r and GetRealmName then r = (GetRealmName() or ""):gsub("[%s%-]", "") end
-  return r or ""
+-- Chat text and senders can arrive as secret values that addons can't read (on Forever, guild
+-- senders do during fights).
+local function Secret(v) return issecretvalue and issecretvalue(v) and true or false end
+
+local function Sep()
+  local c = Constants and Constants.CharacterNameSeparatorConsts
+  local s = c and c.CHARACTERNAME_SURNAME_SEPARATOR
+  return (type(s) == "string" and s ~= "") and s or " "
 end
 
--- "Name" and "Name-Realm" are the same guild member: always compare "Name-Realm".
-local function Full(name)
-  if type(name) ~= "string" or name == "" then return nil end
-  if name:find("-", 1, true) then return name end
-  return name .. "-" .. Realm()
+-- Every form our own name can arrive in as a chat sender.
+function G.MyNames()
+  local t = {}
+  local first, second = UnitName("player")
+  if Secret(first) or type(first) ~= "string" or first == "" then return t end
+  if not Secret(second) and type(second) == "string" and second ~= "" then
+    t[first .. Sep() .. second] = true -- Forever: first name and surname
+  else
+    t[first] = true
+  end
+  local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+  if not Secret(realm) and type(realm) == "string" and realm ~= "" then
+    for n in pairs(t) do t[n .. "-" .. realm] = true end
+  end
+  return t
 end
-local function Me() return Full(UnitName and UnitName("player")) end
-G.Full, G.Me = Full, Me
+function G.IsMe(name) return type(name) == "string" and G.MyNames()[name] == true end
+
+-- Our name as the other copies see it in our claims: learned from the echo of our own claim,
+-- a best guess until then.
+local wireMe
+function G.WireName()
+  if wireMe then return wireMe end
+  local first, second = UnitName("player")
+  if Secret(first) or type(first) ~= "string" or first == "" then return "?" end
+  if not Secret(second) and type(second) == "string" and second ~= "" then return first .. Sep() .. second end
+  local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+  return (type(realm) == "string" and realm ~= "") and (first .. "-" .. realm) or first
+end
 
 -- Where answers go: "whisper", "guild" or "off".
 function G.Mode()
@@ -152,9 +182,6 @@ function G.Locked()
   return f and f() and true or false
 end
 
--- Chat text and senders can arrive as secret values that addons can't read.
-local function Secret(v) return issecretvalue and issecretvalue(v) and true or false end
-
 local warned
 local function Send(msg, chan, target)
   local send = ChatSender()
@@ -167,18 +194,17 @@ local function Send(msg, chan, target)
   return true
 end
 
--- Tell the other copies we'll answer this request. False when addon messages can't be sent,
--- so we can't agree with the others and stay quiet instead of answering twice.
+-- Tell the other copies we'll answer this request. True when the claim went out. Forever sets
+-- AreOutgoingAddonChatMessagesRestricted while guild addon messages still work, so the claim is
+-- tried and its result read rather than the flag.
 local function Claim(id, asker)
   local C = C_ChatInfo
   if not (C and C.SendAddonMessage) then return false end
-  local f = C.AreOutgoingAddonChatMessagesRestricted
-  if f then
-    local ok, v = pcall(f)
-    if ok and not Secret(v) and v == true then return false end
-  end
-  C.SendAddonMessage(G.COMM, "C:" .. (asker and "1" or "0") .. ":" .. id, "GUILD")
-  return true
+  if IsInGuild and not IsInGuild() then return false end
+  local ok, res = pcall(C.SendAddonMessage, G.COMM, "C:" .. (asker and "1" or "0") .. ":" .. id, "GUILD")
+  if not ok then return false end
+  -- Modern clients return a result code (0 is sent); older ones return nothing, or true/false.
+  return Secret(res) or res == nil or res == true or res == 0
 end
 
 local function Claims(id)
@@ -191,7 +217,7 @@ end
 
 -- The claimant that answers: the asker's own copy, else the first "Name-Realm".
 function G.Winner(c)
-  if c.asker then return nil end
+  if c.asker or c.cancelled then return nil end
   local best
   for name in pairs(c.names) do if not best or name < best then best = name end end
   return best
@@ -211,7 +237,17 @@ end
 -- A "!ph <item>" line. source: "guild", "say" or "whisper". Guild and /say lines reach other
 -- copies, so this copy answers only if it wins the claim; a whisper came to us alone.
 function G.OnRequest(source, msg, author)
-  if Secret(msg) or Secret(author) or type(msg) ~= "string" then return end
+  if Secret(msg) or Secret(author) or type(msg) ~= "string" or type(author) ~= "string" or author == "" then return end
+  local own = G.IsMe(author)
+  if source == "guild" and msg:sub(1, #G.PREFIX) == G.PREFIX then
+    -- Someone else's copy answered in guild chat: drop our pending answer for that item.
+    if not own then
+      for _, c in pairs(claims) do
+        if c.match and msg:find(c.match, 1, true) then c.cancelled = true end
+      end
+    end
+    return
+  end
   local chan
   if source == "guild" then
     local mode = G.Mode()
@@ -228,43 +264,74 @@ function G.OnRequest(source, msg, author)
   end
   if G.Locked() then return end
   local q = msg:match("^%s*![Pp][Hh]%s+(.+)$")
-  local asker, me = Full(author), Me()
-  if not (q and asker) then return end
-  local id, now = G.ReqID(asker, q), GetTime()
+  if not q then return end
+  local id, now = G.ReqID(author, q), GetTime()
   if seen[id] and now - seen[id] < G.ITEM_COOLDOWN then return end
-  if lastAsker[asker] and now - lastAsker[asker] < G.ASKER_COOLDOWN then return end
-  seen[id], lastAsker[asker] = now, now
-  local reply = G.Answer(q)
+  if lastAsker[author] and now - lastAsker[author] < G.ASKER_COOLDOWN then return end
+  seen[id], lastAsker[author] = now, now
+  local reply, key = G.Answer(q)
   if not reply then return end
-  if source == "whisper" then return Deliver(reply, asker, asker == me, chan) end
-  if asker == me then
+  if source == "whisper" then return Deliver(reply, author, own, chan) end
+  if own then
     Claim(id, true)
-    Deliver(reply, asker, true, chan)
+    Deliver(reply, author, true, chan)
     return
   end
   local c = Claims(id)
   if c.asker then return end
-  if not Claim(id, false) then return end
-  c.names[me] = true
-  C_Timer.After(G.WAIT, function()
-    if G.Winner(c) == me then Deliver(reply, asker, false, chan) end
+  c.match = key and ("[" .. ns.NameOf(key) .. "]") or ("\"" .. strtrim(q):sub(1, 60) .. "\"")
+  local wait = G.WAIT
+  if Claim(id, false) then
+    c.me = G.WireName()
+    c.names[c.me] = true
+  else
+    -- No claim could go out: answer anyway, after a random wait so copies rarely collide.
+    c.alone = true
+    wait = 0.5 + math.random() * 2
+  end
+  C_Timer.After(wait, function()
+    if c.alone then
+      if not (c.cancelled or c.asker) then Deliver(reply, author, false, chan) end
+    elseif G.Winner(c) == c.me then
+      Deliver(reply, author, false, chan)
+    end
     if claims[id] == c then claims[id] = nil end
   end)
 end
 function G.OnGuildMessage(msg, author) return G.OnRequest("guild", msg, author) end
 
--- Another copy's claim.
+-- A claim: another copy's, or the echo of our own (which shows how others see our name).
 function G.OnAddonMessage(prefix, text, _, sender)
   if prefix ~= G.COMM or Secret(text) or Secret(sender) or type(text) ~= "string" then return end
   local flag, id = text:match("^C:([01]):(%x+)$")
-  local who = Full(sender)
-  if not id or not who or who == Me() then return end
+  if not id or type(sender) ~= "string" or sender == "" then return end
   local c = Claims(id)
-  if flag == "1" then c.asker = true else c.names[who] = true end
+  if G.IsMe(sender) then
+    wireMe = sender
+    if flag == "0" and c.me and c.me ~= sender then c.names[c.me] = nil; c.names[sender] = true; c.me = sender end
+    return
+  end
+  if flag == "1" then c.asker = true else c.names[sender] = true end
+end
+
+-- What the price checks can do right now, for /ph guild status.
+function G.Status()
+  local C = C_ChatInfo
+  local function flag(f) if not f then return "n/a" end local ok, v = pcall(f); if not ok or Secret(v) then return "?" end return v and "yes" or "no" end
+  local names = {}
+  for n in pairs(G.MyNames()) do names[#names + 1] = n end
+  table.sort(names)
+  return {
+    "guild chat: " .. G.Mode() .. ", whispers: " .. (UI.Opt("whisperReply") and "on" or "off") .. ", /say: " .. (UI.Opt("sayReply") and "on" or "off"),
+    "your name as a sender: " .. table.concat(names, " or ") .. "; in claims: " .. tostring(G.WireName()) .. (wireMe and " (seen)" or " (guess)"),
+    "chat lockdown: " .. flag(C and C.InChatMessagingLockdown) .. ", addon messages restricted flag: " .. flag(C and C.AreOutgoingAddonChatMessagesRestricted)
+      .. ", in a guild: " .. flag(IsInGuild),
+    "can send chat: " .. (((C and C.SendChatMessage) or SendChatMessage) and "yes" or "no"),
+  }
 end
 
 -- Forget cooldowns and claims (the headless test asks the same items again).
-function G.Reset() wipe(seen); wipe(lastAsker); wipe(claims) end
+function G.Reset() wipe(seen); wipe(lastAsker); wipe(claims); wireMe = nil end
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(G.COMM) end
 local ev = CreateFrame("Frame")

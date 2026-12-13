@@ -80,17 +80,25 @@ GetCursorPosition = function() return CURSOR_X or 0, 0 end
 GetRealmName = function() return "Test" end
 UnitFactionGroup = function() return "Horde" end
 UnitClass = function() return "Priest", "PRIEST" end
-UnitName = function() return "Tester" end
+-- Like WoW Forever: UnitName gives the first name and the surname, and senders are "First Surname"
+-- with no realm.
+UnitName = function() return "Tester", "Smith" end
+IsInGuild = function() return true end
 Ambiguate = function(name) return (name:gsub("%-.*$", "")) end
 -- Chat: what the addon sends is recorded. Like Forever's client, chat goes out through
 -- C_ChatInfo.SendChatMessage and there's no global SendChatMessage. Addon messages (the claims
 -- copies use to agree who answers) are recorded too, and the chat frame keeps what it shows.
-local SENT, ADDONMSG, SHOWN, CHAT_LOCKDOWN, ADDON_RESTRICTED = {}, {}, {}, false, false
+-- Forever reports addon messages as restricted while guild addon messages still go out, so the
+-- flag is on here and sends return ADDON_RESULT (0 = sent).
+local SENT, ADDONMSG, SHOWN, CHAT_LOCKDOWN, ADDON_RESTRICTED, ADDON_RESULT = {}, {}, {}, false, true, 0
 C_ChatInfo = {
   SendChatMessage = function(msg, chan, _, target) SENT[#SENT + 1] = { msg = msg, chan = chan, target = target } end,
   InChatMessagingLockdown = function() return CHAT_LOCKDOWN end,
   RegisterAddonMessagePrefix = function(p) C_ChatInfo.prefix = p; return true end,
-  SendAddonMessage = function(prefix, text, chan) ADDONMSG[#ADDONMSG + 1] = { prefix = prefix, text = text, chan = chan } end,
+  SendAddonMessage = function(prefix, text, chan)
+    if ADDON_RESULT == 0 then ADDONMSG[#ADDONMSG + 1] = { prefix = prefix, text = text, chan = chan } end
+    return ADDON_RESULT
+  end,
   AreOutgoingAddonChatMessagesRestricted = function() return ADDON_RESTRICTED end,
 }
 SendChatMessage = nil
@@ -431,13 +439,13 @@ local function ask(msg, author, before)
   return run(s0, h0, a0)
 end
 check(GU.Mode() == "whisper", "answers go by whisper by default")
-check(GU.Me() == "Tester-TestRealm", "own name compared as Name-Realm")
+check(GU.IsMe("Tester Smith") and GU.IsMe("Tester Smith-TestRealm") and not GU.IsMe("Tester") and not GU.IsMe("Tester Smithers"), "own name recognised as First Surname, like Forever's senders")
 
 -- Our own question: shown in our chat window, no whisper to ourselves, others told to stand down.
-local r = ask("!ph Dreamfoil", "Tester")
+local r = ask("!ph Dreamfoil", "Tester Smith")
 print("  own ask, shown here:", r.shown[1])
 check(#r.shown == 1 and #r.sent == 0, "own question answered in the chat window, nothing sent")
-check(r.addon[1] and r.addon[1].text == "C:1:" .. GU.ReqID("Tester-TestRealm", "Dreamfoil") and r.addon[1].chan == "GUILD", "own question claimed for the asker")
+check(r.addon[1] and r.addon[1].text == "C:1:" .. GU.ReqID("Tester Smith", "Dreamfoil") and r.addon[1].chan == "GUILD", "own question claimed for the asker")
 local m = r.shown[1] or ""
 check(m:find("^%[PH%] %[Dreamfoil%] ") ~= nil, "reply names the item")
 check(m:find("as of %d%d %a%a%a") ~= nil, "reply carries a timestamp")
@@ -450,53 +458,69 @@ if ns.UseFeed() then
 end
 
 -- A guild member asks and no other copy claims it: we whisper them.
-r = ask("!ph Dreamfoil", "Guildie-TestRealm")
+r = ask("!ph Dreamfoil", "Guildie Smithers")
 print("  whisper:", r.sent[1] and (r.sent[1].chan .. " to " .. tostring(r.sent[1].target) .. ": " .. r.sent[1].msg))
-check(r.addon[1] and r.addon[1].text == "C:0:" .. GU.ReqID("Guildie-TestRealm", "Dreamfoil"), "claims the request before answering")
-check(#r.sent == 1 and r.sent[1].chan == "WHISPER" and r.sent[1].target == "Guildie-TestRealm", "answers a guild member by whisper")
-r = ask("!ph Dreamfoil", "Guildie-TestRealm")
+check(r.addon[1] and r.addon[1].text == "C:0:" .. GU.ReqID("Guildie Smithers", "Dreamfoil"), "claims the request before answering")
+check(#r.sent == 1 and r.sent[1].chan == "WHISPER" and r.sent[1].target == "Guildie Smithers", "answers a guild member by whisper, to the name exactly as the game gave it")
+check(ADDON_RESTRICTED, "(the addon-message restricted flag is on, as on Forever)")
+r = ask("!ph Dreamfoil", "Guildie Smithers")
 check(#r.sent == 0, "the same request isn't answered again within the cooldown")
 
 -- Two copies claim: the first Name-Realm answers, whichever claim arrived first.
-r = ask("!ph Dreamfoil", "Guildie2-TestRealm", function() claim("Guildie2-TestRealm", "Dreamfoil", "Aaron-TestRealm") end)
+r = ask("!ph Dreamfoil", "Guildie2 Smithers", function() claim("Guildie2 Smithers", "Dreamfoil", "Aaron Smithers") end)
 check(#r.sent == 0, "stays quiet when a copy that sorts first claimed too")
-r = ask("!ph Dreamfoil", "Guildie3-TestRealm", function() claim("Guildie3-TestRealm", "Dreamfoil", "Zed-TestRealm") end)
+r = ask("!ph Dreamfoil", "Guildie3 Smithers", function() claim("Guildie3 Smithers", "Dreamfoil", "Zed Smithers") end)
 check(#r.sent == 1, "answers when it sorts first among the claims")
-claim("Guildie4-TestRealm", "Dreamfoil", "Aaron-TestRealm")
-r = ask("!ph Dreamfoil", "Guildie4-TestRealm")
+claim("Guildie4 Smithers", "Dreamfoil", "Aaron Smithers")
+r = ask("!ph Dreamfoil", "Guildie4 Smithers")
 check(#r.sent == 0, "a claim that arrives before the guild line counts too")
-r = ask("!ph Dreamfoil", "Guildie5-TestRealm", function() claim("Guildie5-TestRealm", "Dreamfoil", "Guildie5-TestRealm", true) end)
+r = ask("!ph Dreamfoil", "Guildie5 Smithers", function() claim("Guildie5 Smithers", "Dreamfoil", "Guildie5 Smithers", true) end)
 check(#r.sent == 0, "stays quiet when the asker's own copy answers")
 
 -- Links: Forever colours them by quality name (|cnIQ1:); echo the whole link, never a partial one.
-r = ask("!PH |cffffffff|Hitem:12360::::::::60:::::|h[Arcanite Bar]|h|r", "Guildie6-TestRealm")
+r = ask("!PH |cffffffff|Hitem:12360::::::::60:::::|h[Arcanite Bar]|h|r", "Guildie6 Smithers")
 check(#r.sent == 1 and r.sent[1].msg:find("|Hitem:12360:", 1, true) ~= nil, "answers a shift-clicked link with the link")
 local nlink = "|cnIQ1:|Hitem:20404::::::::60:::::|h[Encrypted Twilight Text]|h|r"
-r = ask("!ph " .. nlink, "Big Sweb-TestRealm")
+r = ask("!ph " .. nlink, "Big Sweb")
 print("  quality-named link:", r.sent[1] and r.sent[1].msg)
 check(#r.sent == 1 and r.sent[1].msg:find(nlink, 1, true) ~= nil, "echoes a |cnIQ link whole")
 check(#r.sent == 1 and r.sent[1].msg:find("%[Encrypted Twilight Text%]|h|r %d") ~= nil, "prices Encrypted Twilight Text from its link")
-r = ask("!ph |Hitem:13444::::::::60:::::|h[Major Mana Potion]|h", "Guildie7-TestRealm")
+r = ask("!ph |Hitem:13444::::::::60:::::|h[Major Mana Potion]|h", "Guildie7 Smithers")
 check(#r.sent == 1 and not r.sent[1].msg:find("|H", 1, true), "doesn't echo a partial link")
-r = ask("!ph idiots", "Stanko Markovic-TestRealm")
+r = ask("!ph idiots", "Stanko Markovic")
 print("  unknown:", r.sent[1] and r.sent[1].msg)
 check(#r.sent == 1 and r.sent[1].chan == "WHISPER" and r.sent[1].msg:find("no item called") ~= nil, "says privately when no item matches")
-r = ask("what does !ph do", "Guildie8-TestRealm")
+r = ask("what does !ph do", "Guildie8 Smithers")
 check(#r.sent == 0 and #r.addon == 0, "only lines starting with !ph are answered")
 
 -- Restrictions: chat lockdown, addon messages blocked (we can't agree, so stay quiet), secrets.
 CHAT_LOCKDOWN = true
-r = ask("!ph Black Lotus", "Guildie9-TestRealm")
+r = ask("!ph Black Lotus", "Guildie9 Smithers")
 check(#r.sent == 0 and #r.addon == 0, "sends nothing during chat lockdown")
 CHAT_LOCKDOWN = false
-r = ask("!ph Black Lotus", "Guildie9-TestRealm")
+r = ask("!ph Black Lotus", "Guildie9 Smithers")
 check(#r.sent == 1, "answers again once the lockdown ends")
-ADDON_RESTRICTED = true
-r = ask("!ph Black Lotus", "Guildie10-TestRealm")
-check(#r.sent == 0, "stays quiet when addon messages are blocked and copies can't agree")
-ADDON_RESTRICTED = false
+-- A claim that can't be sent: answer anyway after a random wait, and in guild mode stay quiet if
+-- another copy's answer shows up in guild chat first.
+ADDON_RESULT = 9
+r = ask("!ph Black Lotus", "Guildie10 Smithers")
+check(#r.sent == 1 and r.sent[1].target == "Guildie10 Smithers" and #r.addon == 0, "answers anyway when its claim can't be sent")
+SlashCmdList.PRICEHISTORY("guild guild")
+r = ask("!ph Black Lotus", "Guildie13 Smithers", function() say("[PH] [Black Lotus] 11g · as of 13 Dec 11:00 (5m ago)", "Old Copy") end)
+check(#r.sent == 0, "without claims, stays quiet when another copy answered in guild chat")
+SlashCmdList.PRICEHISTORY("guild whisper")
+ADDON_RESULT = 0
+-- Our own claim's echo shows how others see our name; the order follows that name.
+r = ask("!ph Arcanite Bar", "Guildie14 Smithers", function()
+  -- Our guess is "Tester Smith"; the echo says others see "Tester Smith-TestRealm". "Tester Smith Jr"
+  -- sorts between the two, so it wins only once the echo is used.
+  gev.scripts.OnEvent(gev, "CHAT_MSG_ADDON", "PriceHistory", "C:0:" .. GU.ReqID("Guildie14 Smithers", "Arcanite Bar"), "GUILD", "Tester Smith-TestRealm")
+  claim("Guildie14 Smithers", "Arcanite Bar", "Tester Smith Jr")
+end)
+check(#r.sent == 0, "orders claims by the name others see for us (echo of our own claim)")
+GU.Reset()
 SECRET["!ph Black Lotus"] = true
-r = ask("!ph Black Lotus", "Guildie11-TestRealm")
+r = ask("!ph Black Lotus", "Guildie11 Smithers")
 check(#r.sent == 0 and #r.addon == 0, "ignores chat text it isn't allowed to read (secret values)")
 SECRET["!ph Black Lotus"] = nil
 
@@ -504,15 +528,16 @@ SECRET["!ph Black Lotus"] = nil
 GU.Reset()
 SlashCmdList.PRICEHISTORY("guild guild")
 check(GU.Mode() == "guild", "/ph guild guild answers in guild chat")
-r = ask("!ph Dreamfoil", "Guildie-TestRealm")
+r = ask("!ph Dreamfoil", "Guildie Smithers")
 check(#r.sent == 1 and r.sent[1].chan == "GUILD" and not r.sent[1].target, "guild mode answers a member in guild chat")
-r = ask("!ph Arcanite Bar", "Tester")
+r = ask("!ph Arcanite Bar", "Tester Smith")
 check(#r.sent == 1 and r.sent[1].chan == "GUILD" and #r.shown == 0, "guild mode answers our own question in guild chat")
 SlashCmdList.PRICEHISTORY("guild off")
-r = ask("!ph Black Lotus", "Guildie12-TestRealm")
+r = ask("!ph Black Lotus", "Guildie12 Smithers")
 check(#r.sent == 0 and #r.addon == 0, "/ph guild off: no answers and no claims")
 SlashCmdList.PRICEHISTORY("guild")
 check(GU.Mode() == "whisper", "/ph guild turns answers back on, by whisper")
+for _, line in ipairs(GU.Status()) do print("  status: " .. line) end
 local choices, cur = UI.settings[1] and nil, nil
 for _, d in ipairs(UI.settings) do if d.section == "Price checks (!ph)" and d.kind == "choice" then choices, cur = d.choices() end end
 check(choices and #choices == 3 and cur == "whisper", "settings offer whisper, guild chat and off")
@@ -528,6 +553,11 @@ check(#r.addon == 0, "no claim for a whisper: only we got it")
 check(r.sent[1] and r.sent[1].msg:find("as of %d%d %a%a%a") ~= nil, "whispered answer carries the timestamp")
 r = ask("!ph Dreamfoil", "Friend-OtherRealm")
 check(#r.sent == 0, "the same whispered request isn't answered again within the cooldown")
+r = ask("!ph Dreamfoil", "Holycorpse Rustinpeace")
+check(#r.sent == 1 and r.sent[1].target == "Holycorpse Rustinpeace", "a Forever name (First Surname, no realm) is whispered back exactly")
+r = ask("!ph Arcanite Bar", "Tester Smith")
+check(#r.sent == 0 and #r.shown == 1, "whispering yourself !ph shows the answer here")
+GU.Reset() -- the per-person cooldown would hold back the own /say question below
 r = ask("hey, what's Dreamfoil worth?", "Friend2-OtherRealm")
 check(#r.sent == 0, "ordinary whispers are left alone")
 SlashCmdList.PRICEHISTORY("guild off")
@@ -547,9 +577,9 @@ r = ask("!ph Dreamfoil", "Stranger-OtherRealm")
 print("  /say ask:", r.sent[1] and (r.sent[1].chan .. " to " .. tostring(r.sent[1].target)))
 check(#r.sent == 1 and r.sent[1].chan == "WHISPER" and r.sent[1].target == "Stranger-OtherRealm", "a /say !ph is answered by whisper")
 check(r.addon[1] and r.addon[1].text:find("^C:0:") ~= nil, "a /say request is claimed, so nearby guild members' copies don't all answer")
-r = ask("!ph Dreamfoil", "Stranger2-OtherRealm", function() claim("Stranger2-OtherRealm", "Dreamfoil", "Aaron-TestRealm") end)
+r = ask("!ph Dreamfoil", "Stranger2-OtherRealm", function() claim("Stranger2-OtherRealm", "Dreamfoil", "Aaron Smithers") end)
 check(#r.sent == 0, "stays quiet when a guild member's copy that sorts first claimed the /say")
-r = ask("!ph Arcanite Bar", "Tester")
+r = ask("!ph Arcanite Bar", "Tester Smith")
 check(#r.shown == 1 and #r.sent == 0, "own /say question answered in the chat window")
 SlashCmdList.PRICEHISTORY("guild guild")
 r = ask("!ph Black Lotus", "Stranger3-OtherRealm")
