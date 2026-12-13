@@ -234,7 +234,7 @@ UI.RegisterView({
     return items, #items .. " recipes  ·  " .. UI.SnapLabel()
   end,
   empty = function()
-    if not (ns.Extra and ns.Extra.has) then return "Crafting needs the recipe data in DataExtra.lua from the homeserver feed." end
+    if not (ns.Extra and ns.Extra.has) then return "Crafting needs the recipe data in DataExtra.lua from the PriceHistory Feed app." end
     if UI.Opt("craftMine") then return "No profitable crafts in your professions with these filters.\n\nTry All recipes, or lower the profit or liquidity filter." end
     return "No profitable crafts match your filters."
   end,
