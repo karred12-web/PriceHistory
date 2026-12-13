@@ -104,13 +104,36 @@ function G.Answer(q)
   return msg .. " · " .. tail, key
 end
 
+-- Modern clients (Forever's included) send chat with C_ChatInfo.SendChatMessage and have no
+-- global SendChatMessage; older clients have only the global.
+local function ChatSender()
+  return (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+end
+
+-- Addons can't send chat during chat lockdown (boss encounters and other restricted moments).
+function G.Locked()
+  local f = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+  return f and f() and true or false
+end
+
+-- Chat text and senders can arrive as secret values that addons can't read.
+local function Secret(v) return issecretvalue and issecretvalue(v) and true or false end
+
+local warned
 local function Send(msg)
-  if SendChatMessage then SendChatMessage(msg, "GUILD") end
+  local send = ChatSender()
+  if not send then
+    if not warned then warned = true; ns.Print("can't answer !ph: this client has no way for addons to send chat") end
+    return false
+  end
+  if G.Locked() then return false end
+  send(msg, "GUILD")
+  return true
 end
 
 -- A guild chat line: answer "!ph <item>", and stand down when someone else answered first.
 function G.OnGuildMessage(msg, author)
-  if type(msg) ~= "string" then return end
+  if Secret(msg) or Secret(author) or type(msg) ~= "string" then return end
   local who, me = Short(author), Me()
   if msg:sub(1, #G.PREFIX) == G.PREFIX then
     -- Another member answered: drop our pending answer for the same item.
@@ -121,7 +144,7 @@ function G.OnGuildMessage(msg, author)
     end
     return
   end
-  if not UI.Opt("guildReply") then return end
+  if not UI.Opt("guildReply") or G.Locked() then return end
   local q = msg:match("^%s*![Pp][Hh]%s+(.+)$")
   if not q then return end
   local reply, key = G.Answer(q)
@@ -136,8 +159,7 @@ function G.OnGuildMessage(msg, author)
   local function Go()
     if p.cancelled then return end
     pending[id] = nil
-    lastItem[id], lastAsker[who or ""] = GetTime(), GetTime()
-    Send(reply)
+    if Send(reply) then lastItem[id], lastAsker[who or ""] = GetTime(), GetTime() end
   end
   if who == me then Go()
   else C_Timer.After(1 + math.random() * 2, Go) end

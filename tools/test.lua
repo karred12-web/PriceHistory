@@ -82,9 +82,16 @@ UnitFactionGroup = function() return "Horde" end
 UnitClass = function() return "Priest", "PRIEST" end
 UnitName = function() return "Tester" end
 Ambiguate = function(name) return (name:gsub("%-.*$", "")) end
--- Guild chat: what the addon sends is recorded.
-local SENT = {}
-SendChatMessage = function(msg, chan) SENT[#SENT + 1] = { msg = msg, chan = chan } end
+-- Guild chat: what the addon sends is recorded. Like Forever's client, chat goes out through
+-- C_ChatInfo.SendChatMessage and there's no global SendChatMessage.
+local SENT, CHAT_LOCKDOWN = {}, false
+C_ChatInfo = {
+  SendChatMessage = function(msg, chan) SENT[#SENT + 1] = { msg = msg, chan = chan } end,
+  InChatMessagingLockdown = function() return CHAT_LOCKDOWN end,
+}
+SendChatMessage = nil
+local SECRET = {}
+issecretvalue = function(v) return SECRET[v] or false end
 RAID_CLASS_COLORS = { PRIEST = { colorStr = "ffffffff" }, WARRIOR = { colorStr = "ffc69b6d" } }
 InCombatLockdown = function() return false end
 Enum = { TooltipDataType = { Item = 0 } }
@@ -433,6 +440,18 @@ print("  unknown:", r[1] and r[1].msg)
 check(#r == 1 and r[1].msg:find("no item called") ~= nil, "says when no item matches")
 r = guild("what does !ph do", "Guildie3-EU")
 check(#r == 0, "only lines starting with !ph are answered")
+CHAT_LOCKDOWN = true
+r = guild("!ph Black Lotus", "Guildie4-EU")
+check(#r == 0, "sends nothing during chat lockdown")
+CHAT_LOCKDOWN = false
+r = guild("!ph Black Lotus", "Guildie4-EU")
+check(#r == 1, "answers again once the lockdown ends")
+UI.Guild.Reset()
+SECRET["!ph Black Lotus"] = true
+r = guild("!ph Black Lotus", "Guildie5-EU")
+check(#r == 0, "ignores chat text it isn't allowed to read (secret values)")
+SECRET["!ph Black Lotus"] = nil
+UI.Guild.Reset()
 SlashCmdList.PRICEHISTORY("guild")
 r = guild("!ph Black Lotus", "Guildie4-EU")
 check(#r == 0 and not UI.Opt("guildReply"), "/ph guild turns the answers off")
