@@ -200,8 +200,7 @@ function UI.ChartSpec(key, range)
   local E, id = ns.Extra, tonumber(key)
   if opts.showHouses and E and E.Active() and id and E.MAIN then
     local houses = {}
-    for h in pairs(E.houses) do if h ~= E.MAIN then houses[#houses + 1] = h end end
-    table.sort(houses)
+    for _, h in ipairs(E.OtherHouseIDs()) do if E.Shown(h) then houses[#houses + 1] = h end end
     spec.overlays = {}
     for _, h in ipairs(houses) do
       local pts = {}
@@ -300,7 +299,9 @@ local function BuildOverview(parent)
     self.style:SetLabel(opts.chart == "bars" and "Bars" or "Line")
     self.vol:SetSelected(opts.showVolume)
     self.houses:SetSelected(opts.showHouses)
-    self.houses:SetShown(ns.Extra and ns.Extra.has and true or false)
+    local anyOther = false
+    for _, h in ipairs(ns.Extra and ns.Extra.has and ns.Extra.OtherHouseIDs() or {}) do anyOther = anyOther or ns.Extra.Shown(h) end
+    self.houses:SetShown(anyOther)
     local spec, view = UI.ChartSpec(key, opts.range)
     self.chart:SetData(spec)
 

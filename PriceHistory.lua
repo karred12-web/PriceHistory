@@ -551,6 +551,7 @@ local function InitDB()
   o.minLiq = o.minLiq or 2         -- medium liquidity or better
   if o.dock == nil then o.dock = true end
   o.source = o.source or "external"
+  o.houses = o.houses or {}        -- other factions' auction houses shown, by faction; none by default
   o.snapSort = o.snapSort or "moves"
   if o.craftMine == nil then o.craftMine = false end
   -- Interface (5.0)

@@ -25,6 +25,16 @@ Reg("Data", 10, { kind = "info", order = 20, text = function()
   return "Loaded: " .. (D.label or "Umbral") .. ", scanned " .. ns.When(scanned)
     .. (nxt and ("  ·  next update " .. (left > 0 and ("in " .. UI.Countdown(left)) or "probably here")) or "")
 end })
+-- Other auction houses: off by default, so only your own faction's house shows.
+do
+  local E = ns.Extra
+  for i, h in ipairs(E and E.OtherHouseIDs() or {}) do
+    Reg("Data", 10, { kind = "toggle", order = 24 + i, label = "Show the " .. E.HouseName(h) .. " auction house",
+      tip = "Its prices in tooltips, as a line on the chart, on the Market tab and in cross-house flips. Off: only your own house (" .. E.HouseName(E.MAIN) .. ").",
+      get = function() return E.Shown(h) end,
+      set = function(v) E.SetShown(h, v); if UI.Refresh then UI.Refresh() end end })
+  end
+end
 Reg("Data", 10, { kind = "button", order = 30, label = "Reload UI for new data", width = 170,
   tip = "WoW only reads the feed files when the interface loads.", run = function() UI.ReloadUI() end })
 Reg("Data", 10, { kind = "info", order = 40, text = function()
@@ -82,7 +92,7 @@ Reg("Chart", 50, { kind = "choice", order = 20, label = "Range", width = 120,
   set = function(v) UI.SetOpt("range", v) end })
 Reg("Chart", 50, { kind = "toggle", order = 30, label = "Units listed (volume) under the chart",
   get = function() return UI.Opt("showVolume") end, set = function(v) UI.SetOpt("showVolume", v) end })
-Reg("Chart", 50, { kind = "toggle", order = 40, label = "Other auction houses as lines (Umbral feed)",
+Reg("Chart", 50, { kind = "toggle", order = 40, label = "Other auction houses as lines (the ones shown above)",
   get = function() return UI.Opt("showHouses") end, set = function(v) UI.SetOpt("showHouses", v) end })
 
 -- About ----------------------------------------------------------------------------------------------
