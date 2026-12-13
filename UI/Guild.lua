@@ -1,9 +1,14 @@
--- Guild chat price replies: a guild member types "!ph <item>" (a name, an item ID or a
--- shift-clicked link) and Price History answers with the item's price, its usual price, supply
--- and when the data was scanned, by whisper or in guild chat (Settings > Guild chat).
+-- !ph price checks: someone types "!ph <item>" (a name, an item ID or a shift-clicked link) and
+-- Price History answers with the item's price, its usual price, supply and when the data was
+-- scanned (Settings > Price checks):
+--   guild chat   answered by whisper or in guild chat (G.Mode), or not at all
+--   a whisper    answered by whisper
+--   /say         answered by whisper (addons can't speak in /say outside instances)
+-- Your own questions are answered in your chat window (or in guild chat, in guild mode).
 --
--- Several guild members may run the addon, and whispers can't be seen by the others, so the
--- copies agree over hidden addon messages (prefix "PriceHistory") on who answers:
+-- Guild chat and /say reach several copies, and whispers can't be seen by the others, so the
+-- copies agree over hidden addon messages to the guild (prefix "PriceHistory") on who answers.
+-- Players outside your guild don't see the claims, so a nearby one might answer a /say too:
 --   * Every copy that will answer sends a claim for the request, "C:0:<request id>", waits
 --     G.WAIT seconds for the others' claims, and the claimant whose "Name-Realm" sorts first
 --     answers.
@@ -191,8 +196,9 @@ function G.Winner(c)
   return best
 end
 
-local function Deliver(reply, asker, own)
-  if G.Mode() == "guild" then return Send(reply, "GUILD") end
+-- chan: "GUILD" or "WHISPER" (own questions shown here instead of whispering ourselves).
+local function Deliver(reply, asker, own, chan)
+  if chan == "GUILD" then return Send(reply, "GUILD") end
   if own then -- our own question: show the answer here instead of whispering ourselves
     local f = DEFAULT_CHAT_FRAME
     if f and f.AddMessage then f:AddMessage(reply) else print(reply) end
@@ -201,10 +207,25 @@ local function Deliver(reply, asker, own)
   return Send(reply, "WHISPER", asker)
 end
 
--- A guild chat line: answer "!ph <item>" if this copy wins the claim.
-function G.OnGuildMessage(msg, author)
+-- A "!ph <item>" line. source: "guild", "say" or "whisper". Guild and /say lines reach other
+-- copies, so this copy answers only if it wins the claim; a whisper came to us alone.
+function G.OnRequest(source, msg, author)
   if Secret(msg) or Secret(author) or type(msg) ~= "string" then return end
-  if G.Mode() == "off" or G.Locked() then return end
+  local chan
+  if source == "guild" then
+    local mode = G.Mode()
+    if mode == "off" then return end
+    chan = mode == "guild" and "GUILD" or "WHISPER"
+  elseif source == "say" then
+    if not UI.Opt("sayReply") then return end
+    chan = "WHISPER"
+  elseif source == "whisper" then
+    if not UI.Opt("whisperReply") then return end
+    chan = "WHISPER"
+  else
+    return
+  end
+  if G.Locked() then return end
   local q = msg:match("^%s*![Pp][Hh]%s+(.+)$")
   local asker, me = Full(author), Me()
   if not (q and asker) then return end
@@ -214,9 +235,10 @@ function G.OnGuildMessage(msg, author)
   seen[id], lastAsker[asker] = now, now
   local reply = G.Answer(q)
   if not reply then return end
+  if source == "whisper" then return Deliver(reply, asker, asker == me, chan) end
   if asker == me then
     Claim(id, true)
-    Deliver(reply, asker, true)
+    Deliver(reply, asker, true, chan)
     return
   end
   local c = Claims(id)
@@ -224,10 +246,11 @@ function G.OnGuildMessage(msg, author)
   if not Claim(id, false) then return end
   c.names[me] = true
   C_Timer.After(G.WAIT, function()
-    if G.Winner(c) == me then Deliver(reply, asker, false) end
+    if G.Winner(c) == me then Deliver(reply, asker, false, chan) end
     if claims[id] == c then claims[id] = nil end
   end)
 end
+function G.OnGuildMessage(msg, author) return G.OnRequest("guild", msg, author) end
 
 -- Another copy's claim.
 function G.OnAddonMessage(prefix, text, _, sender)
@@ -244,15 +267,25 @@ function G.Reset() wipe(seen); wipe(lastAsker); wipe(claims) end
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(G.COMM) end
 local ev = CreateFrame("Frame")
-ev:RegisterEvent("CHAT_MSG_GUILD")
+local SOURCES = { CHAT_MSG_GUILD = "guild", CHAT_MSG_SAY = "say", CHAT_MSG_WHISPER = "whisper" }
+for event in pairs(SOURCES) do ev:RegisterEvent(event) end
 ev:RegisterEvent("CHAT_MSG_ADDON")
 ev:SetScript("OnEvent", function(_, event, ...)
-  local ok, err = pcall(event == "CHAT_MSG_ADDON" and G.OnAddonMessage or G.OnGuildMessage, ...)
+  local ok, err
+  if event == "CHAT_MSG_ADDON" then ok, err = pcall(G.OnAddonMessage, ...)
+  else ok, err = pcall(G.OnRequest, SOURCES[event], ...) end
   if not ok then geterrorhandler()(err) end
 end)
 
 G.MODES = { { value = "whisper", text = "By whisper" }, { value = "guild", text = "In guild chat" }, { value = "off", text = "Off" } }
-UI.RegisterSetting({ section = "Guild chat", sectionOrder = 35, kind = "choice", order = 10, label = "Answer !ph <item>", width = 150,
-  tip = "When a guild member types !ph and an item name, ID or link, answer with its price, usual price, supply and when it was scanned: by whisper to them, or in guild chat. Your own questions are answered in your chat window (by whisper) or in guild chat. If several members run Price History, only one answers.",
+local SECTION = "Price checks (!ph)"
+UI.RegisterSetting({ section = SECTION, sectionOrder = 35, kind = "choice", order = 10, label = "From guild chat", width = 150,
+  tip = "When a guild member types !ph and an item name, ID or link in guild chat, answer with its price, usual price, supply and when it was scanned: by whisper to them, or in guild chat. Your own questions are answered in your chat window (by whisper) or in guild chat. If several members run Price History, only one answers.",
   choices = function() return G.MODES, G.Mode() end,
   set = function(v) UI.SetOpt("guildReply", v) end })
+UI.RegisterSetting({ section = SECTION, sectionOrder = 35, kind = "toggle", order = 20, label = "Answer !ph <item> whispered to you",
+  tip = "Someone whispers you !ph and an item; Price History whispers the price back.",
+  get = function() return UI.Opt("whisperReply") end, set = function(v) UI.SetOpt("whisperReply", v) end })
+UI.RegisterSetting({ section = SECTION, sectionOrder = 35, kind = "toggle", order = 30, label = "Answer !ph <item> said near you, by whisper",
+  tip = "Someone near you types !ph and an item in /say; Price History whispers them the price (addons can't speak in /say outside instances). Guild members' copies agree so only one answers; a nearby player outside your guild with Price History might answer too.",
+  get = function() return UI.Opt("sayReply") end, set = function(v) UI.SetOpt("sayReply", v) end })

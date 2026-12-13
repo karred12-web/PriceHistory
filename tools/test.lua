@@ -406,12 +406,13 @@ tip()
 print("== Guild chat: !ph <item>")
 local gev
 for _, fr in ipairs(frames) do if fr.events and fr.events.CHAT_MSG_GUILD then gev = fr end end
-check(gev ~= nil and gev.events.CHAT_MSG_ADDON, "a frame listens to guild chat and addon messages")
+check(gev ~= nil and gev.events.CHAT_MSG_ADDON and gev.events.CHAT_MSG_WHISPER and gev.events.CHAT_MSG_SAY, "a frame listens to guild chat, whispers, /say and addon messages")
 check(C_ChatInfo.prefix == "PriceHistory", "addon message prefix registered")
 local GU = UI.Guild
 -- say: a guild line. claim: another copy's claim (asker = their own question). run: let the claim
 -- wait pass, returning what was sent. Each part uses its own askers, so cooldowns don't overlap.
-local function say(msg, author) gev.scripts.OnEvent(gev, "CHAT_MSG_GUILD", msg, author) end
+local EVENT = "CHAT_MSG_GUILD"
+local function say(msg, author) gev.scripts.OnEvent(gev, EVENT, msg, author) end
 local function claim(asker, q, from, own)
   gev.scripts.OnEvent(gev, "CHAT_MSG_ADDON", "PriceHistory", "C:" .. (own and "1" or "0") .. ":" .. GU.ReqID(asker, q), "GUILD", from)
 end
@@ -513,8 +514,52 @@ check(#r.sent == 0 and #r.addon == 0, "/ph guild off: no answers and no claims")
 SlashCmdList.PRICEHISTORY("guild")
 check(GU.Mode() == "whisper", "/ph guild turns answers back on, by whisper")
 local choices, cur = UI.settings[1] and nil, nil
-for _, d in ipairs(UI.settings) do if d.section == "Guild chat" then choices, cur = d.choices() end end
+for _, d in ipairs(UI.settings) do if d.section == "Price checks (!ph)" and d.kind == "choice" then choices, cur = d.choices() end end
 check(choices and #choices == 3 and cur == "whisper", "settings offer whisper, guild chat and off")
+GU.Reset()
+
+print("== !ph whispered to you, and in /say")
+check(UI.Opt("whisperReply") == true and UI.Opt("sayReply") == true, "whisper and /say answers are on by default")
+EVENT = "CHAT_MSG_WHISPER"
+r = ask("!ph Dreamfoil", "Friend-OtherRealm")
+print("  whispered ask:", r.sent[1] and (r.sent[1].chan .. " to " .. tostring(r.sent[1].target) .. ": " .. r.sent[1].msg))
+check(#r.sent == 1 and r.sent[1].chan == "WHISPER" and r.sent[1].target == "Friend-OtherRealm", "a whispered !ph is whispered back")
+check(#r.addon == 0, "no claim for a whisper: only we got it")
+check(r.sent[1] and r.sent[1].msg:find("as of %d%d %a%a%a") ~= nil, "whispered answer carries the timestamp")
+r = ask("!ph Dreamfoil", "Friend-OtherRealm")
+check(#r.sent == 0, "the same whispered request isn't answered again within the cooldown")
+r = ask("hey, what's Dreamfoil worth?", "Friend2-OtherRealm")
+check(#r.sent == 0, "ordinary whispers are left alone")
+SlashCmdList.PRICEHISTORY("guild off")
+r = ask("!ph Arcanite Bar", "Friend3-OtherRealm")
+check(#r.sent == 1, "whispers are answered with guild answers off")
+SlashCmdList.PRICEHISTORY("guild guild")
+r = ask("!ph Black Lotus", "Friend4-OtherRealm")
+check(#r.sent == 1 and r.sent[1].chan == "WHISPER", "whispers are answered by whisper in guild mode too")
+SlashCmdList.PRICEHISTORY("guild whisper")
+UI.SetOpt("whisperReply", false)
+r = ask("!ph Black Lotus", "Friend5-OtherRealm")
+check(#r.sent == 0, "whisper answers can be turned off")
+UI.SetOpt("whisperReply", true)
+
+EVENT = "CHAT_MSG_SAY"
+r = ask("!ph Dreamfoil", "Stranger-OtherRealm")
+print("  /say ask:", r.sent[1] and (r.sent[1].chan .. " to " .. tostring(r.sent[1].target)))
+check(#r.sent == 1 and r.sent[1].chan == "WHISPER" and r.sent[1].target == "Stranger-OtherRealm", "a /say !ph is answered by whisper")
+check(r.addon[1] and r.addon[1].text:find("^C:0:") ~= nil, "a /say request is claimed, so nearby guild members' copies don't all answer")
+r = ask("!ph Dreamfoil", "Stranger2-OtherRealm", function() claim("Stranger2-OtherRealm", "Dreamfoil", "Aaron-TestRealm") end)
+check(#r.sent == 0, "stays quiet when a guild member's copy that sorts first claimed the /say")
+r = ask("!ph Arcanite Bar", "Tester")
+check(#r.shown == 1 and #r.sent == 0, "own /say question answered in the chat window")
+SlashCmdList.PRICEHISTORY("guild guild")
+r = ask("!ph Black Lotus", "Stranger3-OtherRealm")
+check(#r.sent == 1 and r.sent[1].chan == "WHISPER", "/say is answered by whisper even in guild mode")
+SlashCmdList.PRICEHISTORY("guild whisper")
+UI.SetOpt("sayReply", false)
+r = ask("!ph Black Lotus", "Stranger4-OtherRealm")
+check(#r.sent == 0 and #r.addon == 0, "/say answers can be turned off")
+UI.SetOpt("sayReply", true)
+EVENT = "CHAT_MSG_GUILD"
 GU.Reset()
 
 print("== Flips view")
