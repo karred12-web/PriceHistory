@@ -44,6 +44,7 @@ local HELP = {
   "/ph source [external|auctionator]   switch the data source",
   "/ph tooltip   tooltip lines on or off.   /ph dock   docking at the auction house on or off",
   "/ph ahtab   the auction house tab on or off (after /reload).   /ph minimap   the minimap button",
+  "/ph guild   answer !ph <item> in guild chat on or off",
   "/ph sync   archive Auctionator data now.   /ph reset   reset the window.   /ph reload",
 }
 
@@ -83,6 +84,10 @@ SlashCmdList["PRICEHISTORY"] = function(msg)
   elseif cmd == "ahtab" then
     DB.opts.ahTab = not DB.opts.ahTab
     ns.Print("auction house tab " .. (DB.opts.ahTab and "on" or "off") .. "; it changes after /reload")
+    return
+  elseif cmd == "guild" then
+    DB.opts.guildReply = not DB.opts.guildReply
+    ns.Print("answering !ph in guild chat " .. (DB.opts.guildReply and "on" or "off"))
     return
   elseif cmd == "minimap" then
     local show = (DB.opts.minimap or {}).hide and true or false

@@ -9,7 +9,7 @@
 -- so a new feature plugs in without touching the shell.
 --
 -- Load order: UI\Core.lua, Widgets.lua, Chart.lua, Window.lua, Views.lua, Detail.lua,
--- Settings.lua, AuctionHouse.lua, Tooltip.lua, Minimap.lua, Commands.lua. Files only read
+-- Settings.lua, AuctionHouse.lua, Tooltip.lua, Minimap.lua, Commands.lua, Guild.lua. Files only read
 -- each other's functions at runtime.
 
 local ADDON, ns = ...
