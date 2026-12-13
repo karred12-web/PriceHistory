@@ -12,7 +12,8 @@
 --   * Every copy that will answer sends a claim for the request, "C:0:<request id>", waits
 --     G.WAIT seconds for the others' claims, and the claimant whose name sorts first answers.
 --   * The asker's own copy answers at once (in the chat frame, or in guild chat) and sends
---     "C:1:<request id>", which makes every other copy stand down.
+--     "C:1:<request id>", which makes every other copy stand down. Only a "C:1" from the asker
+--     counts, so nobody else can silence the answer to someone's question.
 --   * A copy whose claim can't be sent answers anyway after a short random wait, and in guild
 --     chat mode stays quiet if another "[PH]" answer for the item shows up first.
 -- The request id is a hash of the asker and the request text, the same on every copy.
@@ -33,8 +34,10 @@ G.MAX = 255            -- the longest chat message the server takes
 G.WAIT = 1.5           -- seconds to collect claims before the winner answers
 G.ITEM_COOLDOWN = 20   -- seconds before one member's same request is answered again
 G.ASKER_COOLDOWN = 3   -- seconds between answers to one guild member
+G.BUDGET = 10          -- at most this many answers sent to chat
+G.BUDGET_SECS = 60     -- per this many seconds, however many people ask
 
-local seen, lastAsker, claims = {}, {}, {}
+local seen, lastAsker, claims, sentAt = {}, {}, {}, {}
 
 -- Chat text and senders can arrive as secret values that addons can't read (on Forever, guild
 -- senders do during fights).
@@ -63,6 +66,15 @@ function G.MyNames()
   return t
 end
 function G.IsMe(name) return type(name) == "string" and G.MyNames()[name] == true end
+
+-- One player under two spellings: "First Surname" and "First Surname-Realm" (some events add the
+-- realm, others don't). Names can't contain "-", so what's before it is the name.
+function G.SameName(a, b)
+  if a == b then return true end
+  if type(a) ~= "string" or type(b) ~= "string" then return false end
+  local na, nb = a:match("^[^-]+"), b:match("^[^-]+")
+  return na == nb and (na == a or nb == b)
+end
 
 -- Our name as the other copies see it in our claims: learned from the echo of our own claim,
 -- a best guess until then.
@@ -123,8 +135,8 @@ function G.Resolve(q, own)
     if link and not own and not (key and link:match("|h%[(.-)%]|h") == ns.NameOf(key)) then link = nil end
     return key, link
   end
-  local id = tonumber(q)
-  if id then return tostring(id) end
+  -- An item ID is digits only ("inf", "1e5" or "0x10" are names to search for).
+  if q:match("^%d+$") and #q <= 9 then return tostring(tonumber(q)) end
   local lq = q:lower()
   local hits = ns.Search(q)
   for _, k in ipairs(hits) do
@@ -187,7 +199,14 @@ function G.Locked()
   return f and f() and true or false
 end
 
-local warned
+-- Answers sent in the last G.BUDGET_SECS seconds, oldest first: a cap on how much chat others can
+-- make us send, however many names they ask from.
+local function OverBudget(now)
+  while sentAt[1] and now - sentAt[1] >= G.BUDGET_SECS do table.remove(sentAt, 1) end
+  return #sentAt >= G.BUDGET
+end
+
+local warned, budgetWarned
 local function Send(msg, chan, target)
   local send = ChatSender()
   if not send then
@@ -195,6 +214,15 @@ local function Send(msg, chan, target)
     return false
   end
   if G.Locked() then return false end
+  local now = GetTime()
+  if OverBudget(now) then
+    if not budgetWarned or now - budgetWarned >= G.BUDGET_SECS then
+      budgetWarned = now
+      ns.Print(string.format("!ph: more than %d price checks in %d seconds; the rest go unanswered for now", G.BUDGET, G.BUDGET_SECS))
+    end
+    return false
+  end
+  sentAt[#sentAt + 1] = now
   send(msg, chan, nil, target)
   return true
 end
@@ -216,13 +244,20 @@ local function Claims(id)
   local now = GetTime()
   for k, c in pairs(claims) do if now - c.t > 30 then claims[k] = nil end end
   local c = claims[id]
-  if not c then c = { t = now, names = {} }; claims[id] = c end
+  if not c then c = { t = now, names = {}, askers = {} }; claims[id] = c end
   return c
+end
+
+-- Whether the asker's own copy said it answered ("C:1" from the asker; from anyone else it's ignored).
+local function AskerAnswered(c)
+  if not c.author then return false end
+  for name in pairs(c.askers) do if G.SameName(name, c.author) then return true end end
+  return false
 end
 
 -- The claimant that answers: the asker's own copy, else the first "Name-Realm".
 function G.Winner(c)
-  if c.asker or c.cancelled then return nil end
+  if c.cancelled or AskerAnswered(c) then return nil end
   local best
   for name in pairs(c.names) do if not best or name < best then best = name end end
   return best
@@ -271,6 +306,9 @@ function G.OnRequest(source, msg, author)
   local q = msg:match("^%s*![Pp][Hh]%s+(.+)$")
   if not q then return end
   local id, now = G.ReqID(author, q), GetTime()
+  -- Forget cooldowns that have run out, so the tables don't grow with every name that asks.
+  for k, t in pairs(seen) do if now - t >= G.ITEM_COOLDOWN then seen[k] = nil end end
+  for k, t in pairs(lastAsker) do if now - t >= G.ASKER_COOLDOWN then lastAsker[k] = nil end end
   if seen[id] and now - seen[id] < G.ITEM_COOLDOWN then return end
   if lastAsker[author] and now - lastAsker[author] < G.ASKER_COOLDOWN then return end
   seen[id], lastAsker[author] = now, now
@@ -283,7 +321,8 @@ function G.OnRequest(source, msg, author)
     return
   end
   local c = Claims(id)
-  if c.asker then return end
+  c.author = author
+  if AskerAnswered(c) then return end
   -- What another copy's guild answer to this request contains ("no item" also matches older
   -- copies, which quoted the request).
   c.match = key and ("[" .. ns.NameOf(key) .. "]") or (G.PREFIX .. "no item")
@@ -298,7 +337,7 @@ function G.OnRequest(source, msg, author)
   end
   C_Timer.After(wait, function()
     if c.alone then
-      if not (c.cancelled or c.asker) then Deliver(reply, author, false, chan) end
+      if not (c.cancelled or AskerAnswered(c)) then Deliver(reply, author, false, chan) end
     elseif G.Winner(c) == c.me then
       Deliver(reply, author, false, chan)
     end
@@ -318,7 +357,7 @@ function G.OnAddonMessage(prefix, text, _, sender)
     if flag == "0" and c.me and c.me ~= sender then c.names[c.me] = nil; c.names[sender] = true; c.me = sender end
     return
   end
-  if flag == "1" then c.asker = true else c.names[sender] = true end
+  if flag == "1" then c.askers[sender] = true else c.names[sender] = true end
 end
 
 -- What the price checks can do right now, for /ph guild status.
@@ -337,8 +376,16 @@ function G.Status()
   }
 end
 
+-- How many requests and askers are on cooldown (for the headless test).
+function G.Tracked()
+  local a, b = 0, 0
+  for _ in pairs(seen) do a = a + 1 end
+  for _ in pairs(lastAsker) do b = b + 1 end
+  return a, b
+end
+
 -- Forget cooldowns and claims (the headless test asks the same items again).
-function G.Reset() wipe(seen); wipe(lastAsker); wipe(claims); wireMe = nil end
+function G.Reset() wipe(seen); wipe(lastAsker); wipe(claims); wipe(sentAt); wireMe, budgetWarned = nil, nil end
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(G.COMM) end
 local ev = CreateFrame("Frame")

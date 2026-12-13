@@ -401,7 +401,7 @@ local function Search(q)
   local byName = function(a, b) return a.lname < b.lname end
   table.sort(pre, byName); table.sort(sub, byName)
   local out = {}
-  if tonumber(q) then out[1] = tostring(tonumber(q)) end
+  if q:match("^%d+$") and #q <= 9 then out[1] = tostring(tonumber(q)) end -- an item ID: digits only
   for _, e in ipairs(pre) do if #out >= 100 then break end out[#out + 1] = e.key end
   for _, e in ipairs(sub) do if #out >= 100 then break end out[#out + 1] = e.key end
   return out
