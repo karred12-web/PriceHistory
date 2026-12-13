@@ -5,11 +5,14 @@ local ADDON, ns = ...
 local UI = ns.UI
 local C = UI.C
 
+local HOURLY_TIP = "Hourly prices from the Umbral feed: the last %d hours it scanned"
 local RANGES = {
-  { value = "48H", text = "48H", tip = "Hourly prices from the Umbral feed, up to 48 hours" },
-  { value = "7D", text = "7D", days = 7 }, { value = "30D", text = "30D", days = 30 },
-  { value = "90D", text = "90D", days = 90 }, { value = "1Y", text = "1Y", days = 365 },
-  { value = "All", text = "All" },
+  { value = "12H", text = "12H", hours = 12, w = 28, tip = HOURLY_TIP:format(12) },
+  { value = "24H", text = "24H", hours = 24, w = 28, tip = HOURLY_TIP:format(24) },
+  { value = "48H", text = "48H", hours = 48, w = 28, tip = HOURLY_TIP:format(48) },
+  { value = "7D", text = "7D", days = 7, w = 28 }, { value = "30D", text = "30D", days = 30, w = 28 },
+  { value = "90D", text = "90D", days = 90, w = 28 }, { value = "1Y", text = "1Y", days = 365, w = 28 },
+  { value = "All", text = "All", w = 28 },
 }
 UI.RANGES = RANGES
 
@@ -91,48 +94,75 @@ local function DailyHover(tt, x, e, ovs, v)
   if #ovs > 0 then tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5) end
 end
 
+-- Hourly chart: the newest `hours` hours of the feed's hourly series. Hours the feed didn't
+-- scan are gaps (no column, the line breaks), not "not listed".
+local function HourlySpec(key, hours, spec, view)
+  local E = ns.Extra
+  if not (E and E.Active()) then
+    spec.message = "Hourly prices come from the Umbral feed.\nSwitch the data source to Umbral to see them."
+    return spec, view
+  end
+  local hs, meta = E.Hourly(ns.KeyID(key))
+  if not tonumber(key) then
+    spec.message = "Hourly prices are kept for base items only.\nUse a daily range for this variant."
+    return spec, view
+  end
+  if not meta or (meta.n or 0) == 0 then
+    spec.message = "No hourly prices yet.\nThe feed builds them from its own hourly scans."
+    return spec, view
+  end
+  -- The window always spans `hours` hours up to the newest scan, even before the feed's first.
+  spec.from, spec.to = meta.n - hours, meta.n - 1
+  local nScans = 0
+  for x = spec.from, spec.to do if meta.scanned[x] then nScans = nScans + 1 end end
+  spec.points, spec.gaps = {}, true
+  for _, e in ipairs(hs) do
+    e.x = e.day
+    if e.x >= spec.from then
+      spec.points[#spec.points + 1] = e
+      view[#view + 1] = e
+    end
+  end
+  if #view == 0 then
+    spec.message = "Not listed in the last " .. hours .. " hours"
+      .. (nScans < hours and (" (" .. nScans .. " of them scanned).") or ".")
+    return spec, view
+  end
+  local fmt = hours > 24 and "%a %H:%M" or "%H:%M"
+  spec.labelX = function(x) return date(fmt, meta.base + x * meta.step) end
+  spec.onHover = function(tt, x, e, ovs, v)
+    tt:SetText(date("%a %d %b, %H:%M", meta.base + x * meta.step))
+    if e then
+      tt:AddDoubleLine("Market price", ns.Money(e.price), 1, 1, 1, 1, 1, 1)
+      if e.low and e.low < e.price then tt:AddDoubleLine("Cheapest buyout", ns.Money(e.low), 1, 1, 1, 1, e.thin and 0.55 or 1, e.thin and 0.15 or 1) end
+      if v.med then tt:AddDoubleLine("vs period median", ns.Pct(e.price / v.med - 1), 1, 1, 1, 1, 1, 1) end
+      if e.qty then tt:AddDoubleLine("Listed", tostring(e.qty), 1, 1, 1, 0.8, 0.8, 0.8) end
+      tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5)
+    elseif meta.scanned[x] then
+      tt:AddLine("Not listed this hour", 0.6, 0.6, 0.6)
+    else
+      tt:AddLine("No scan this hour: the feed wasn't running", 0.6, 0.6, 0.6, true)
+    end
+  end
+  spec.hourly = meta
+  spec.countText = #view .. " of " .. hours .. "h"
+  return spec, view
+end
+
 -- Chart input for an item and range. Returns spec, the points in view.
 function UI.ChartSpec(key, range)
   local opts = ns.GetDB().opts
   local spec = { style = opts.chart, volume = opts.showVolume }
   local view = {}
-  if range == "48H" then
-    if not (ns.Extra and ns.Extra.Active()) then
-      spec.message = "Hourly prices come from the Umbral feed.\nSwitch the data source to Umbral to see them."
-      return spec, view
+  local days
+  for _, r in ipairs(RANGES) do
+    if r.value == range then
+      if r.hours then return HourlySpec(key, r.hours, spec, view) end
+      days = r.days
     end
-    local hs, meta = ns.Extra.Hourly(ns.KeyID(key))
-    if not tonumber(key) or not meta or (meta.n or 0) == 0 or #hs == 0 then
-      spec.message = "No hourly prices for this item yet.\nThe feed keeps up to 48 hours from its first hourly scan."
-      return spec, view
-    end
-    spec.from, spec.to = math.max(0, meta.n - 48), meta.n - 1
-    spec.points = {}
-    for _, e in ipairs(hs) do
-      e.x = e.day
-      spec.points[#spec.points + 1] = e
-      if e.x >= spec.from then view[#view + 1] = e end
-    end
-    spec.labelX = function(x) return date("%H:%M", meta.base + x * meta.step) end
-    spec.onHover = function(tt, x, e, ovs, v)
-      tt:SetText(date("%a %d %b, %H:%M", meta.base + x * meta.step))
-      if e then
-        tt:AddDoubleLine("Market price", ns.Money(e.price), 1, 1, 1, 1, 1, 1)
-        if e.low and e.low < e.price then tt:AddDoubleLine("Cheapest buyout", ns.Money(e.low), 1, 1, 1, 1, e.thin and 0.55 or 1, e.thin and 0.15 or 1) end
-        if v.med then tt:AddDoubleLine("vs period median", ns.Pct(e.price / v.med - 1), 1, 1, 1, 1, 1, 1) end
-        if e.qty then tt:AddDoubleLine("Listed", tostring(e.qty), 1, 1, 1, 0.8, 0.8, 0.8) end
-        tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5)
-      else
-        tt:AddLine("Not listed this hour", 0.6, 0.6, 0.6)
-      end
-    end
-    spec.hourly = meta
-    return spec, view
   end
   local s = ns.Series(key)
   local today = ns.Today()
-  local days
-  for _, r in ipairs(RANGES) do if r.value == range then days = r.days end end
   spec.from = days and (today - days + 1) or (s[1] and s[1].day or today)
   spec.to = math.max(today, s[#s] and s[#s].day or today)
   spec.points = {}
@@ -253,7 +283,7 @@ local function BuildOverview(parent)
     -- Stats from the points in view, outliers left out.
     local prices = {}
     for _, e in ipairs(view) do if not e.odd then prices[#prices + 1] = e.price end end
-    local vals = { "-", "-", "-", "-", "-", tostring(#view) }
+    local vals = { "-", "-", "-", "-", "-", spec.countText or tostring(#view) }
     if #prices > 0 then
       local sorted = {}
       for i, v in ipairs(prices) do sorted[i] = v end
@@ -413,7 +443,7 @@ local function CraftSheet(sh, key)
     sh:Row("Liquidity", M.LIQ_LABEL[c.liq or 0])
     local rn = c.recipe.recipe and ns.NameOf(tostring(c.recipe.recipe))
     if rn and not rn:find("^Item %d+$") then sh:Row("Learned from", rn) end
-    if c.est then sh:Text("(vendor) = estimated vendor price: four times what a vendor pays, when that's cheaper.", C.faint) end
+    if c.est then sh:Text("(vendor) = bought from a vendor: the price Auctionator saw at a merchant, or about four times what a vendor pays when it isn't on the auction house.", C.faint) end
     if made and #made > 1 then sh:Text((#made - 1) .. " other recipe" .. (#made > 2 and "s make" or " makes") .. " this item.", C.muted) end
   elseif made then
     sh:Heading("Made by")

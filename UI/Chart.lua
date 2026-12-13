@@ -7,6 +7,7 @@
 --   from, to x range shown (inclusive)
 --   overlays { {label, color, points = { {x, price} }} }
 --   style    "line" or "bars";  volume: draw the volume strip
+--   gaps     break the line where x values are missing (hourly data with hours unscanned)
 --   labelX(x) -> axis label;   onHover(tooltip, x, point, overlayValues, view)
 --   message  text shown instead of a chart
 
@@ -260,13 +261,13 @@ function UI.Chart(parent)
 
     -- Main line and dots.
     local prev
-    local dots = bw >= 6
+    local dots = bw >= 6 or spec.gaps
     for _, e in ipairs(pts) do
       if e.x >= from and e.x <= to then
         local cx, cy = X(e.x), Y(e.price)
         if not e.odd then
-          if prev and not bars then seg(self.plot, prev[1], prev[2], cx, cy, C.gold, 2, 1) end
-          prev = { cx, cy }
+          if prev and not bars and not (spec.gaps and e.x - prev[3] > 1) then seg(self.plot, prev[1], prev[2], cx, cy, C.gold, 2, 1) end
+          prev = { cx, cy, e.x }
         end
         if (dots and not bars) or e.odd then
           local d = acquire("dots", "OVERLAY")
