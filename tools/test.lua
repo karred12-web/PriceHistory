@@ -307,11 +307,16 @@ for _, t in ipairs(d.tabs.tabs) do if t.id == "market" then t.scripts.OnClick(t)
 print("  -- Market tab")
 sheet(d.pages.market.sheet.lines)
 for _, t in ipairs(d.tabs.tabs) do if t.id == "craft" then t.scripts.OnClick(t) end end
+-- The Crafting tab needs recipes from DataExtra.lua; without it the page is never built.
+local function craftSheet()
+  if d.pages.craft then sheet(d.pages.craft.sheet.lines)
+  else check(not EXTRA, "Crafting tab built"); print("    (no Crafting tab without DataExtra.lua)") end
+end
 print("  -- Crafting tab")
-sheet(d.pages.craft.sheet.lines)
+craftSheet()
 print("  -- Crafting tab, Dreamfoil (a reagent)")
 UI.Select("13463")
-sheet(d.pages.craft.sheet.lines)
+craftSheet()
 for _, t in ipairs(d.tabs.tabs) do if t.id == "overview" then t.scripts.OnClick(t) end end
 
 print("== Search")
