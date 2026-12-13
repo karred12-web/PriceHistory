@@ -19,23 +19,24 @@ Work happens on GitHub (`karred12-web/PriceHistory`), not only on this PC. Every
 
 ## Architecture
 
-Load order (`PriceHistory.toc`): `Data.lua` → `DataExtra.lua` → `Utility.lua` → `PriceHistory.lua` → `Extra.lua` → `Market.lua` → `Raid.lua` → `UI\*.lua` (in the order the `.toc` lists them). The files share one addon table, `ns` (`local ADDON, ns = ...`). Later files read earlier exports at runtime, never at load time.
+Load order (`PriceHistory.toc`): `Data.lua` → `DataExtra.lua` → `Utility.lua` → `PriceHistory.lua` → `Extra.lua` → `Market.lua` → `Craft.lua` → `Raid.lua` → `UI\*.lua` (in the order the `.toc` lists them). The files share one addon table, `ns` (`local ADDON, ns = ...`). Later files read earlier exports at runtime, never at load time.
 
-The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface. It talks to the interface through an event bus: `ns.On(event, fn)` and `ns.Fire(event, ...)`. Events: `READY`, `LOGIN`, `SOURCE_CHANGED`, `ARCHIVE_SYNCED`, `AH_SHOW`, `AH_CLOSED`, `AUCTIONATOR_ITEM` (link) and `ITEM_INFO`.
+The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Craft.lua`) has no interface. It talks to the interface through an event bus: `ns.On(event, fn)` and `ns.Fire(event, ...)`. Events: `READY`, `LOGIN`, `SOURCE_CHANGED`, `ARCHIVE_SYNCED`, `AH_SHOW`, `AH_CLOSED`, `AUCTIONATOR_ITEM` (link) and `ITEM_INFO`.
 
 | File | Owns | Exports |
 | --- | --- | --- |
 | `PriceHistory.lua` | Data sources, `Series` (robust daily prices), outlier flags, names and search, Auctionator archive, saved variables, game events | `ns.Series`, `Summary`, `Median`, `Money`, `Short`, `Pct`, `AucDB`, `KeyID`, `UseFeed`, `Stamp`, `DataWhen`, `Data`, `SeedNames`, `GetDB`, `DAY0`, `Today`, `NameOf`, `IconOf`, `LinkOf`, `QualityHex`, `Learn`, `Search`, `KeyFor`, `SetSource`, `Sync`, `NextData`, `When`, `DayDate`, `On`, `Fire` |
 | `Extra.lua` | Everything read from `DataExtra.lua`: houses, snap, TSM, info, variants, hourly, recipes, professions | `ns.Extra` |
 | `Market.lua` | Category, liquidity, demand outlook, flips, cross-house flips, crafting, snapshot, posting advice | `ns.Market` |
+| `Craft.lua` | Craft estimates for every recipe: reagent costs now and usually (14-day median), cheaper crafted reagents, enchant prices (reagents + fee) and craft-or-buy verdicts against the auction house; one pass over all recipes spread over frames | `ns.Craft` |
 | `Raid.lua` | Raid consumable kits per spec, role and raid (Barrow Deeps, Hyjal Summit, Onyxia's Lair): which items, how many, priced with `Market.PriceOf` | `ns.Raid` |
 | `Utility.lua` | Generated: pre-BiS lists by lowercase name, consumable tags | `ns.PrebisByName`, `PrebisIDs`, `TagsByName`, `TagIDs` |
 | `UI\Core.lua` | Theme colours, shared state, the view, detail tab and setting registries | `ns.UI` |
 | `UI\Widgets.lua` | Flat controls built from textures: panel, button, segmented, checkbox, dropdown and menu, search box, tab strip, virtual list, sheet | `UI.Button`, `UI.List`, `UI.Sheet`, ... |
 | `UI\Chart.lua` | The price chart: line or bars, cheapest-buyout ticks, median, other-house overlays, volume strip, hover | `UI.Chart` |
 | `UI\Window.lua` | The app frame: header, navigation rail, list pane, page switching; the window, dock and tab hosts | `UI.Open`, `Toggle`, `Select`, `SetPage`, `Refresh`, `Dock`, `SetHost` |
-| `UI\Views.lua` | The lists: Watchlist, Recent, Flips, Crafting, Raid, Market, Bags | view registrations |
-| `UI\Detail.lua` | The item page: header and the Overview, Market and Crafting tabs | detail tab registrations |
+| `UI\Views.lua` | The lists: Watchlist, Recent, Flips, Crafting (profitable, cheaper to craft, cheaper to buy), Enchants, Raid, Market, Bags | view registrations |
+| `UI\Detail.lua` | The item page: header and the Overview, Market and Crafting tabs; the recipe page for enchants (no item) | detail tab registrations |
 | `UI\Settings.lua` | The settings page and most settings | setting registrations |
 | `UI\AuctionHouse.lua` | Auctionator tab, docking, following Auctionator's selection, AH search, shopping list export | `UI.OpenLink`, `SearchAH`, `ExportShopping` |
 | `UI\Tooltip.lua`, `Minimap.lua`, `Commands.lua` | Item tooltip lines, minimap button, slash commands and keybinding | |
@@ -44,9 +45,11 @@ The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface.
 The interface is one app frame (`UI.app`) that moves between three hosts: the standalone window (`PriceHistoryFrame`), the same window docked to the auction house's right edge, and Auctionator's auction house tab (`PriceHistoryAHTab`). It's built on first open and lays itself out from its own size, so every host gets the same features; under 900 pixels wide the rail shows icons only.
 
 To add a feature, register it instead of editing the shell:
-- a list: `UI.RegisterView{ id, label, icon, order, fetch, filters, actions, tip, empty, badge }` (fields are documented in `UI\Core.lua`)
+- a list: `UI.RegisterView{ id, label, icon, order, fetch, filters, actions, tip, empty, badge }` (fields are documented in `UI\Core.lua`). Rows are items by `key`; a row without a key is a recipe row (`recipe`, `nameText`, `iconTex`, `title`), opened with `UI.SelectRecipe`
 - an item page tab: `UI.RegisterDetailTab{ id, label, order, build, shown }`; sheet tabs fill a `UI.Sheet` with `Heading`, `Row`, `Text` and `Meter`
 - a setting: `UI.RegisterSetting{ section, sectionOrder, kind, label, get, set, choices, run, text }`
+
+Recipes come from `DataExtra.lua`: `taught` lists the items that teach a recipe; `recipe` is Umbral's recipe number, not an item. Enchants have no `product`.
 
 Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suffix key), `"12345:12718"` (Umbral variant `id:bkey`). `KeyID` gets the item ID from any of them.
 

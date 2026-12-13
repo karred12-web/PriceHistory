@@ -26,10 +26,15 @@ local function BuildHeader(d)
   ib.icon = ib:CreateTexture(nil, "ARTWORK"); ib.icon:SetAllPoints()
   ib.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   UI.Border(ib, { 1, 1, 1, 0.15 })
-  ib:SetScript("OnEnter", function(self) UI.ItemTip(self, UI.state.key) end)
+  ib:SetScript("OnEnter", function(self)
+    local rc = not UI.state.key and UI.state.recipe
+    if rc then return UI.RecipeTip(self, rc) end
+    UI.ItemTip(self, UI.state.key)
+  end)
   ib:SetScript("OnLeave", UI.HideTip)
   ib:SetScript("OnClick", function()
-    local link = UI.state.key and ns.LinkOf(UI.state.key)
+    local rc = not UI.state.key and UI.state.recipe
+    local link = rc and UI.SpellLink(rc.spell) or (UI.state.key and ns.LinkOf(UI.state.key))
     if link and IsModifiedClick and IsModifiedClick("CHATLINK") then UI.InsertLink(link) end
   end)
   h.iconBtn = ib
@@ -43,7 +48,10 @@ local function BuildHeader(d)
   h.ah = UI.Button(h, "Search AH", 82, 22, { icon = "Interface\\Icons\\INV_Misc_Spyglass_03",
     tip = "Search the auction house for this item (with Auctionator, in its Shopping tab)" })
   h.ah:SetPoint("RIGHT", h.watch, "LEFT", -4, 0)
-  h.ah:SetScript("OnClick", function() UI.SearchAH(UI.state.key) end)
+  h.ah:SetScript("OnClick", function()
+    if UI.state.key then UI.SearchAH(UI.state.key)
+    elseif UI.state.recipe then UI.SearchReagents(UI.state.recipe) end
+  end)
 
   h.name = UI.Text(h, "GameFontNormalLarge", "LEFT")
   h.name:SetPoint("TOPLEFT", ib, "TOPRIGHT", 10, -1)
@@ -449,31 +457,124 @@ local function MarketSheet(sh, key)
 end
 
 -- Crafting sheet ----------------------------------------------------------------------------------
-local function CraftSheet(sh, key)
-  local E, M = ns.Extra, ns.Market
-  local id = ns.KeyID(key)
-  local made = E and E.RecipesFor(id)
-  local c = id and M.CraftFor(id)
-  if c then
-    local mine = E.MyProfessions()[c.prof]
-    c.mine = mine ~= nil and c.skill <= mine
-    sh:Heading("Made by " .. c.recipe.name)
-    sh:Row("Profession", E.ProfName(c.prof) .. (c.skill > 0 and (" " .. c.skill) or "") .. (c.mine and "" or UI.GREY .. "  (not yours at your skill)|r"))
-    for _, pt in ipairs(c.parts) do
-      sh:Row(pt.n .. "x " .. ns.NameOf(tostring(pt.id)), ns.Money(pt.price * pt.n) .. (pt.est and UI.GREY .. " (vendor)|r" or ""))
+-- Shared by the item page's Crafting tab and the recipe page (enchants).
+local function ProfLine(e)
+  local E = ns.Extra
+  local mine = E.MyProfessions()
+  return E.ProfName(e.prof) .. (e.skill > 0 and (" " .. e.skill) or "")
+    .. (ns.Craft.Mine(e, mine) and "" or UI.GREY .. "  (not yours at your skill)|r")
+end
+
+local function Usually(now, usual)
+  if not (usual and now) or math.abs(usual - now) <= now * 0.03 then return "" end
+  return UI.GREY .. "  ·  usually " .. ns.Short(usual) .. "|r"
+end
+
+-- Reagent rows with today's and the usual cost, crafted-reagent hints and the totals.
+local function ReagentRows(sh, e)
+  local E = ns.Extra
+  for _, pt in ipairs(e.parts) do
+    local label = pt.n .. "x " .. ns.NameOf(tostring(pt.id))
+    if pt.now then
+      sh:Row(label, ns.Money(pt.now * pt.n) .. (pt.est and UI.GREY .. " (vendor)|r" or "") .. Usually(pt.now * pt.n, pt.usual and pt.usual * pt.n))
+    else
+      sh:Row(label, UI.ORANGE .. "no price|r")
     end
-    sh:Row("Reagents", ns.Money(c.cost))
-    sh:Row("Sells for", ns.Money(c.value * c.qty) .. (c.qty ~= 1 and (" (" .. c.qty .. " made)") or ""))
-    sh:Row("Profit after cut", UI.Profit(c.profit) .. UI.GREY .. string.format("  (%+.0f%%)", c.roi * 100) .. "|r")
-    sh:Row("Liquidity", M.LIQ_LABEL[c.liq or 0])
-    local rn = c.recipe.recipe and ns.NameOf(tostring(c.recipe.recipe))
-    if rn and not rn:find("^Item %d+$") then sh:Row("Learned from", rn) end
-    if c.est then sh:Text("(vendor) = bought from a vendor: the price Auctionator saw at a merchant, or about four times what a vendor pays when it isn't on the auction house.", C.faint) end
-    if made and #made > 1 then sh:Text((#made - 1) .. " other recipe" .. (#made > 2 and "s make" or " makes") .. " this item.", C.muted) end
-  elseif made then
-    sh:Heading("Made by")
-    for _, rc in ipairs(made) do sh:Row(rc.name or "?", E.ProfName(rc.prof) .. ((rc.skill or 0) > 0 and (" " .. rc.skill) or "")) end
-    sh:Text("Some reagents have no current price, so the cost can't be worked out.", C.muted)
+    if pt.craft then
+      sh:Text("   Craftable for " .. ns.Money(pt.craft.per) .. " each (" .. (pt.craft.recipe.name or "?") .. ", "
+        .. E.ProfName(pt.craft.recipe.prof) .. ")" .. (pt.now and (", " .. string.format("%.0f%%", (1 - pt.craft.per / pt.now) * 100) .. " less than buying") or ""), C.blue)
+    end
+  end
+  if e.cost then
+    sh:Row("Reagents now", ns.Money(e.cost))
+    if e.usual then sh:Row("Reagents usually (14-day median)", ns.Money(e.usual) .. (e.trend and ("  " .. ns.Pct(e.trend)) or "")) end
+    if e.best then sh:Row("With the cheaper crafted reagents", ns.Money(e.best), C.blue) end
+  else
+    sh:Text(e.missing .. " reagent" .. (e.missing > 1 and "s have" or " has") .. " no price, so the total can't be worked out.", C.orange)
+  end
+end
+
+-- The item that teaches the recipe, and what it costs.
+local function LearnedFrom(sh, rc)
+  for _, tid in ipairs(rc.taught or {}) do
+    local n = ns.NameOf(tostring(tid))
+    if n and not n:find("^Item %d+$") then
+      local p = ns.Market.PriceOf(tid)
+      sh:Row("Learned from", n .. (p and (UI.GREY .. "  ·  " .. ns.Short(p) .. "|r") or ""))
+      return
+    end
+  end
+end
+
+local function VendorNote(sh, e)
+  if e.est then sh:Text("(vendor) = bought from a vendor: the price Auctionator saw at a merchant, or about four times what a vendor pays when it isn't on the auction house.", C.faint) end
+end
+
+-- The estimate for an enchant: what to charge, then the reagents.
+function UI.EnchantSheet(sh, e)
+  local K = ns.Craft
+  sh:Heading("Price to charge")
+  if e.charge then
+    sh:Row("With your reagents", UI.GOLD .. ns.Money(e.charge) .. "|r" .. UI.GREY .. "  ·  reagents + " .. math.floor(e.fee * 100 + 0.5) .. "% fee|r")
+    if e.fee > 0 then sh:Row("They bring the reagents", ns.Money(e.feeOnly)) end
+    if e.usual and e.usual ~= e.cost then sh:Row("At the usual reagent prices", ns.Money(K.Nice(e.usual * (1 + e.fee)))) end
+    local note = K.HistoryNote(e)
+    if note then sh:Text(note, e.trend and e.trend < 0 and C.green or C.orange) end
+    sh:Text("The fee is set in Settings, under Crafting.", C.faint)
+  else
+    sh:Text(e.verdict or "", C.orange)
+  end
+  sh:Heading("Reagents")
+  ReagentRows(sh, e)
+  sh:Heading("Recipe")
+  local slot, what = K.SlotOf(e.name)
+  if slot then sh:Row("Slot", slot .. UI.GREY .. "  ·  " .. what .. "|r") end
+  sh:Row("Profession", ProfLine(e))
+  LearnedFrom(sh, e.recipe)
+  VendorNote(sh, e)
+end
+
+-- Craft or buy for an item, from its cheapest recipe.
+local function M_Count(n) return ns.Market.Count(n) end
+local KIND_COLOR = { sell = C.green, craft = C.green, buy = C.orange, vendor = C.orange }
+local function CompareRows(sh, e)
+  local K = ns.Craft
+  sh:Heading("Craft or buy")
+  sh:Text(e.verdict or "", KIND_COLOR[e.kind] or C.muted)
+  if e.unit then sh:Row("Craft one", ns.Money(e.unit) .. (e.qty ~= 1 and (UI.GREY .. "  ·  " .. M_Count(e.qty) .. " made a craft|r") or "")) end
+  if e.value then
+    sh:Row(e.vendor and "Buy one from a vendor" or "Buy one on the auction house", ns.Money(e.value) .. Usually(e.value, e.valueUsual))
+    if e.odd then sh:Row("Listed today", UI.ORANGE .. ns.Money(e.valueNow) .. "|r" .. UI.GREY .. "  ·  a one-off, so the usual price is used|r") end
+  end
+  if e.save then sh:Row(e.save >= 0 and "Crafting saves" or "Crafting costs more by", (e.save >= 0 and UI.GREEN or UI.RED) .. ns.Money(math.abs(e.save)) .. "|r a piece") end
+  if e.profit then
+    sh:Row("Profit after cut" .. (e.qty ~= 1 and (" (" .. M_Count(e.qty) .. " made)") or ""), UI.Profit(e.profit) .. UI.GREY .. string.format("  (%+.0f%%)", (e.roi or 0) * 100) .. "|r"
+      .. (e.profitUsual and (UI.GREY .. "  ·  usually |r" .. UI.Profit(e.profitUsual)) or ""))
+  end
+  if e.liq then sh:Row("Liquidity", ns.Market.LIQ_LABEL[e.liq]) end
+  local note = K.HistoryNote(e)
+  if note then sh:Text(note, C.muted) end
+end
+
+local function CraftSheet(sh, key)
+  local E, M, K = ns.Extra, ns.Market, ns.Craft
+  local id = ns.KeyID(key)
+  local made = id and K.ForItem(id) or {}
+  local e = made[1]
+  if e then
+    CompareRows(sh, e)
+    sh:Heading("Made by " .. e.name)
+    sh:Row("Profession", ProfLine(e))
+    ReagentRows(sh, e)
+    LearnedFrom(sh, e.recipe)
+    VendorNote(sh, e)
+    if #made > 1 then
+      sh:Heading("Other recipes")
+      for i = 2, #made do
+        local o = made[i]
+        sh:Row(o.name, E.ProfName(o.prof) .. "  ·  " .. (o.unit and (ns.Short(o.unit) .. " each") or UI.ORANGE .. "no price|r"))
+      end
+    end
   end
   local used = E and E.UsedIn(id)
   if used then
@@ -486,7 +587,7 @@ local function CraftSheet(sh, key)
     end
     if #used > 20 then sh:Text("...and " .. (#used - 20) .. " more.", C.faint) end
   end
-  if not made and not used then sh:Text("No known recipe makes or uses this item.", C.muted) end
+  if not e and not used then sh:Text("No known recipe makes or uses this item.", C.muted) end
   if ns.UseFeed() then sh:Gap(4); sh:Text(UI.CREDIT_LINE, C.faint) end
 end
 
@@ -497,7 +598,7 @@ local function SheetTab(fill)
     p.sheet:SetPoint("TOPLEFT", 0, -6); p.sheet:SetPoint("BOTTOMRIGHT", 0, 4)
     function p:Update(key)
       local sh = self.sheet
-      sh.rebuild = function() self:Update(UI.state.key) end
+      sh.rebuild = function() self:Update(self.key) end
       if self.key ~= key then sh.scroll, self.key = 0, key end
       sh:Begin()
       local ok, err = pcall(fill, sh, key)
@@ -512,6 +613,23 @@ UI.RegisterDetailTab({ id = "overview", label = "Overview", order = 10, build = 
 UI.RegisterDetailTab({ id = "market", label = "Market", order = 20, build = SheetTab(MarketSheet) })
 UI.RegisterDetailTab({ id = "craft", label = "Crafting", order = 30, build = SheetTab(CraftSheet),
   shown = function() return ns.Extra and ns.Extra.has end })
+
+-- The recipe page: an enchant (no item to show), with its price estimate.
+local function RecipeSheet(sh, rc)
+  local e = ns.Craft.Estimate(rc)
+  if e.enchant then UI.EnchantSheet(sh, e)
+  else
+    CompareRows(sh, e)
+    sh:Heading("Reagents")
+    ReagentRows(sh, e)
+    sh:Heading("Recipe")
+    sh:Row("Profession", ProfLine(e))
+    LearnedFrom(sh, rc)
+    VendorNote(sh, e)
+  end
+  if ns.UseFeed() then sh:Gap(4); sh:Text(UI.CREDIT_LINE, C.faint) end
+end
+local BuildRecipePage = SheetTab(RecipeSheet)
 
 -- The page ------------------------------------------------------------------------------------------
 function UI.BuildDetail(d)
@@ -537,14 +655,44 @@ function UI.BuildDetail(d)
     return out
   end
 
+  -- A recipe instead of an item: the header shows the enchant, the body its estimate.
+  function d:ShowRecipe(rc)
+    local h = self.header
+    h:Show(); self.tabs:Hide(); self.body:Show(); self.empty:Hide()
+    for _, pg in pairs(self.pages) do pg:Hide() end
+    h.iconBtn.icon:SetTexture(UI.SpellIcon(rc.spell))
+    h.name:SetText(UI.GOLD .. (rc.name or "?") .. "|r")
+    h.watch:Hide()
+    h.ah:SetShown(UI.AHOpen())
+    h.ah.tip = "Search the auction house for the reagents (with Auctionator, in its Shopping tab)"
+    local e = ns.Craft.Estimate(rc)
+    if e.cost then
+      h.sub:SetText(ns.Money(e.cost) .. UI.GREY .. " in reagents" .. (e.charge and ("  ·  charge about " .. ns.Short(e.charge)) or "")
+        .. (e.trend and ("  ·  " .. "|r" .. ns.Pct(e.trend) .. UI.GREY .. " vs usual") or "") .. "|r")
+    else
+      h.sub:SetText(UI.GREY .. "Some reagents have no price yet.|r")
+    end
+    if not self.recipePage then
+      self.recipePage = BuildRecipePage(self.body)
+      self.recipePage:SetAllPoints(self.body)
+    end
+    self.recipePage:Show()
+    self.recipePage:Update(rc)
+    self.current = self.recipePage
+  end
+
   function d:Update()
     local key = UI.state.key
     local h = self.header
+    if self.recipePage then self.recipePage:Hide() end
+    if not key and UI.state.recipe then return self:ShowRecipe(UI.state.recipe) end
     if not key then
       h:Hide(); self.tabs:Hide(); self.body:Hide(); self.empty:Show()
       return
     end
     h:Show(); self.tabs:Show(); self.body:Show(); self.empty:Hide()
+    h.watch:Show()
+    h.ah.tip = "Search the auction house for this item (with Auctionator, in its Shopping tab)"
     local DB = ns.GetDB()
     h.iconBtn.icon:SetTexture(ns.IconOf(key))
     h.name:SetText(UI.ItemName(key))

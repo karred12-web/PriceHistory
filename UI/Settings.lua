@@ -68,6 +68,16 @@ Reg("Auction house", 30, { kind = "toggle", order = 30, label = "Open items pick
   tip = "Follow the item you click in Auctionator's Selling, Buying and Shopping views",
   get = function() return UI.Opt("follow") end, set = function(v) UI.SetOpt("follow", v) end })
 
+-- Crafting -----------------------------------------------------------------------------------------
+Reg("Crafting", 35, { kind = "choice", order = 10, label = "Enchanting fee", width = 120,
+  tip = "Added to the reagents' cost in the price to charge for an enchant. When the customer brings the reagents, the fee alone is the price.",
+  choices = function()
+    local out = {}
+    for _, f in ipairs(ns.Craft.FEES) do out[#out + 1] = { value = f, text = f == 0 and "None" or (math.floor(f * 100 + 0.5) .. "%") } end
+    return out, ns.Craft.Fee()
+  end,
+  set = function(v) UI.SetOpt("enchantFee", v); ns.Craft.Invalidate() end })
+
 -- Window -------------------------------------------------------------------------------------------
 Reg("Window", 40, { kind = "choice", order = 10, label = "Scale", width = 120,
   choices = function()

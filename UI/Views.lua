@@ -1,4 +1,4 @@
--- List views for the left pane: Watchlist, Recent, Flips, Crafting, Raid, Market and Bags.
+-- List views for the left pane: Watchlist, Recent, Flips, Crafting, Enchants, Raid, Market and Bags.
 -- Each is a UI.RegisterView entry; see UI\Core.lua for the fields.
 
 local ADDON, ns = ...
@@ -87,10 +87,93 @@ function UI.CraftTip(tt, c)
   tt:AddDoubleLine("Sells for", ns.Money(c.value * c.qty) .. (c.qty ~= 1 and (" (" .. c.qty .. " made)") or ""), 1, 1, 1, 1, 1, 1)
   tt:AddDoubleLine("Profit after cut", UI.GREEN .. ns.Money(c.profit) .. "|r", 1, 1, 1, 1, 1, 1)
   tt:AddDoubleLine("Liquidity", ns.Market.LIQ_LABEL[c.liq or 0], 1, 1, 1, 0.8, 0.8, 0.8)
-  local rn = c.recipe.recipe and ns.NameOf(tostring(c.recipe.recipe))
-  if rn and not rn:find("^Item %d+$") then tt:AddLine("Learned from " .. rn, 0.6, 0.6, 0.6, true) end
+  local rn = UI.TaughtBy(c.recipe)
+  if rn then tt:AddLine("Learned from " .. rn, 0.6, 0.6, 0.6, true) end
   if not c.mine then tt:AddLine("Not in your professions at your skill.", 0.6, 0.6, 0.6) end
   if c.est then tt:AddLine("(vendor) = bought from a vendor.", 0.5, 0.5, 0.5) end
+end
+
+-- Recipes and enchants ------------------------------------------------------------------
+-- The item that teaches a recipe (rc.taught; rc.recipe is Umbral's recipe number, not an item).
+function UI.TaughtBy(rc)
+  for _, tid in ipairs(rc and rc.taught or {}) do
+    local n = ns.NameOf(tostring(tid))
+    if n and not n:find("^Item %d+$") then return n end
+  end
+end
+
+UI.ENCHANT_ICON = "Interface\\Icons\\Trade_Engraving"
+function UI.SpellIcon(spell)
+  local f = (C_Spell and C_Spell.GetSpellTexture) or GetSpellTexture
+  local ok, tex = false, nil
+  if f and spell then ok, tex = pcall(f, spell) end
+  return (ok and tex) or UI.ENCHANT_ICON
+end
+function UI.SpellLink(spell)
+  local f = (C_Spell and C_Spell.GetSpellLink) or GetSpellLink
+  if not (f and spell) then return nil end
+  local ok, link = pcall(f, spell)
+  return ok and type(link) == "string" and link or nil
+end
+
+-- Estimate lines for a tooltip: reagents now and usually, then the price or the craft-or-buy answer.
+function UI.EstimateTip(tt, e)
+  local E = ns.Extra
+  tt:AddLine(" ")
+  if not e.enchant then tt:AddLine(e.name, 1, 0.82, 0) end
+  tt:AddLine(E.ProfName(e.prof) .. (e.skill > 0 and (" " .. e.skill) or ""), 0.6, 0.6, 0.6)
+  for _, pt in ipairs(e.parts) do
+    tt:AddDoubleLine(pt.n .. "x " .. ns.NameOf(tostring(pt.id)),
+      pt.now and (ns.Money(pt.now * pt.n) .. (pt.est and " (vendor)" or "")) or "no price", 0.85, 0.85, 0.85, 1, 1, 1)
+  end
+  if e.cost then
+    tt:AddDoubleLine("Reagents now", ns.Money(e.cost), 1, 1, 1, 1, 1, 1)
+    if e.usual and e.usual ~= e.cost then tt:AddDoubleLine("Usually (14-day median)", ns.Money(e.usual), 1, 1, 1, 0.8, 0.8, 0.8) end
+    if e.best then tt:AddDoubleLine("With crafted reagents", ns.Money(e.best), 0.6, 0.8, 1, 0.6, 0.8, 1) end
+  end
+  if e.enchant then
+    if e.charge then
+      tt:AddDoubleLine("Charge with your reagents", ns.Money(e.charge), 1, 0.82, 0, 1, 0.82, 0)
+      if e.fee > 0 then tt:AddDoubleLine("They bring the reagents", ns.Money(e.feeOnly), 1, 1, 1, 1, 1, 1) end
+    end
+  else
+    if e.unit then tt:AddDoubleLine("Craft one", ns.Money(e.unit), 1, 1, 1, 1, 1, 1) end
+    if e.value then tt:AddDoubleLine(e.vendor and "A vendor sells it for" or (e.odd and "Auction house, usually" or "Auction house"), ns.Money(e.value), 1, 1, 1, 1, 1, 1) end
+    if e.profit then tt:AddDoubleLine("Profit after cut", UI.Profit(e.profit), 1, 1, 1, 1, 1, 1) end
+  end
+  if e.verdict then
+    local good = e.kind == "sell" or e.kind == "craft"
+    tt:AddLine(e.verdict, good and 0.38 or 1, good and 0.9 or (e.kind == "buy" and 0.55 or 0.8), good and 0.45 or (e.kind == "buy" and 0.15 or 0.8), true)
+  end
+  local note = ns.Craft.HistoryNote(e)
+  if note then tt:AddLine(note, 0.6, 0.6, 0.6, true) end
+  local rn = UI.TaughtBy(e.recipe)
+  if rn then tt:AddLine("Learned from " .. rn, 0.6, 0.6, 0.6, true) end
+  if not ns.Craft.Mine(e, ns.Extra.MyProfessions()) then tt:AddLine("Not in your professions at your skill.", 0.6, 0.6, 0.6) end
+  if e.est then tt:AddLine("(vendor) = bought from a vendor.", 0.5, 0.5, 0.5) end
+  if ns.UseFeed() then tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5) end
+end
+
+-- Tooltip for a recipe on its own (the recipe page's icon).
+function UI.RecipeTip(owner, rc)
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:SetText(rc.name or "?", 1, 0.82, 0)
+  UI.EstimateTip(GameTooltip, ns.Craft.Estimate(rc))
+  GameTooltip:AddLine("Shift-click to link the enchant", 0.5, 0.5, 0.5)
+  GameTooltip:Show()
+end
+
+-- Right-click entries for a recipe row: search the reagents, or send them to a shopping list.
+local function RecipeMenu(it, add)
+  local rc = it.recipe
+  if not rc then return end
+  add({ text = "Link in chat", disabled = not UI.SpellLink(rc.spell), func = function() UI.InsertLink(UI.SpellLink(rc.spell)) end })
+  add({ text = "Search the auction house for the reagents", disabled = not UI.AHOpen(), func = function() UI.SearchReagents(rc) end })
+  add({ text = "Reagents to a shopping list", disabled = not UI.CanExport(), func = function()
+    local items = {}
+    for rid in pairs(rc.reagents or {}) do items[#items + 1] = { key = tostring(rid) } end
+    UI.ExportShopping("Price History: " .. (rc.name or "recipe"), items)
+  end })
 end
 
 -- Watchlist -------------------------------------------------------------------------
@@ -213,11 +296,31 @@ local function Professions()
   return out
 end
 
+local function CraftShow() return UI.Opt("craftShow") or "profit" end
+local function ProfitMode() return CraftShow() == "profit" end
+local CRAFT_PROFIT = setmetatable({ shown = ProfitMode }, { __index = FILTER_PROFIT })
+
+
+-- Craft or buy rows: what one costs to craft against the auction house price.
+local function CompareItem(e)
+  return { key = tostring(e.id), data = e,
+    right = UI.Profit(e.save), -- per item: green when crafting saves, red when buying does
+    right2 = UI.GREY .. string.format("-%.0f%%", ns.Craft.Edge(e) * 100) .. "|r", -- the cheaper way costs this much less
+    sub = ns.Extra.ProfName(e.prof) .. (e.skill > 0 and (" " .. e.skill) or "") .. "  ·  craft " .. ns.Short(e.unit)
+      .. (e.est and "*" or "") .. " vs AH " .. ns.Short(e.value) .. (e.odd and "?" or "") }
+end
+
 UI.RegisterView({
   id = "craft", label = "Crafting", order = 40,
   icon = "Interface\\Icons\\Trade_BlackSmithing",
-  tip = "Profitable recipes, priced from the latest scan",
+  tip = "Profitable recipes, and whether crafting or buying is cheaper right now",
   filters = {
+    { label = "Show", width = 140, relayout = true,
+      tip = "Profitable: crafts that sell for more than they cost.\nCheaper to craft: crafting one costs less than buying it on the auction house.\nCheaper to buy: the auction house is cheaper than the reagents.\nBoth lists put the most gold saved per item first; the % is how much less the cheaper way costs.",
+      choices = function()
+        return { { value = "profit", text = "Profitable" }, { value = "craft", text = "Cheaper to craft" }, { value = "buy", text = "Cheaper to buy" } }, CraftShow()
+      end,
+      pick = function(v) UI.SetOpt("craftShow", v) end },
     { label = "Recipes", width = 120, tip = "Only your professions at your skill, or every recipe",
       choices = function() return { { value = true, text = "Mine only" }, { value = false, text = "All" } }, UI.Opt("craftMine") end,
       pick = function(v) UI.SetOpt("craftMine", v) end },
@@ -228,11 +331,17 @@ UI.RegisterView({
         return out, UI.Opt("craftProf")
       end,
       pick = function(v) UI.SetOpt("craftProf", v) end },
-    FILTER_PROFIT, FILTER_LIQ,
+    CRAFT_PROFIT, FILTER_LIQ,
   },
-  fetch = function()
+  fetch = function(ctx)
     if not (ns.Extra and ns.Extra.has) then return {}, "" end
     local prof, items = UI.Opt("craftProf") or "all", {}
+    if not ProfitMode() then
+      local list = ns.Craft.CraftOrBuy({ mine = UI.Opt("craftMine"), prof = prof, show = CraftShow(), minLiq = UI.Opt("minLiq") }, ctx.refresh)
+      if not list then return nil, "Pricing every recipe..." end
+      for _, e in ipairs(list) do items[#items + 1] = CompareItem(e) end
+      return items, #items .. " recipes  ·  " .. UI.SnapLabel()
+    end
     for _, c in ipairs(ns.Market.Crafts(UI.Opt("craftMine"))) do
       if prof == "all" or c.prof == prof then
         items[#items + 1] = { key = c.key, data = c, right = UI.Profit(c.profit),
@@ -244,10 +353,72 @@ UI.RegisterView({
   end,
   empty = function()
     if not (ns.Extra and ns.Extra.has) then return "Crafting needs the recipe data in DataExtra.lua from the PriceHistory Feed app." end
+    if not ProfitMode() then return "No recipes with prices match these filters." end
     if UI.Opt("craftMine") then return "No profitable crafts in your professions with these filters.\n\nTry All recipes, or lower the profit or liquidity filter." end
     return "No profitable crafts match your filters."
   end,
-  tip = function(tt, it) if it.data then UI.CraftTip(tt, it.data) end end,
+  tip = function(tt, it)
+    if not it.data then return end
+    if it.data.parts and it.data.kind then UI.EstimateTip(tt, it.data) else UI.CraftTip(tt, it.data) end
+  end,
+})
+
+-- Enchants -------------------------------------------------------------------------------------
+-- Every enchant with what its reagents cost now and usually, and the price to charge for it.
+-- Enchants make no item, so the rows are recipe rows that open the recipe page.
+local function EnchantItem(e)
+  local slot, what = ns.Craft.SlotOf(e.name)
+  local it = { recipe = e.recipe, data = e, title = e.name, iconTex = UI.SpellIcon(e.spell),
+    nameText = UI.GOLD .. (slot and (slot .. " - " .. what) or e.name) .. "|r",
+    link = function() return UI.SpellLink(e.spell) end }
+  if e.cost then
+    it.right = ns.Short(e.charge)
+    it.right2 = e.trend and math.abs(e.trend) >= 0.03 and ns.Pct(e.trend) or ""
+    it.sub = "Reagents " .. ns.Short(e.cost) .. (e.est and "*" or "") .. (e.usual and e.usual ~= e.cost and ("  ·  usually " .. ns.Short(e.usual)) or "")
+      .. (e.skill > 0 and ("  ·  skill " .. e.skill) or "")
+  else
+    it.right, it.right2 = UI.FAINT .. "no price|r", ""
+    it.sub = e.missing .. " reagent" .. (e.missing > 1 and "s" or "") .. " without a price"
+  end
+  return it
+end
+
+UI.RegisterView({
+  id = "enchant", label = "Enchants", order = 42,
+  icon = "Interface\\Icons\\Trade_Engraving",
+  tip = "What every enchant costs to make and what to charge for it",
+  filters = {
+    { label = "Recipes", width = 120, tip = "Only enchants at your Enchanting skill, or every enchant",
+      choices = function() return { { value = true, text = "Mine only" }, { value = false, text = "All" } }, UI.Opt("enchantMine") end,
+      pick = function(v) UI.SetOpt("enchantMine", v) end },
+    { label = "Slot", width = 130, tip = "Limit to one gear slot",
+      choices = function()
+        local out = { { value = "all", text = "All slots" } }
+        for _, sl in ipairs(ns.Craft.Slots()) do out[#out + 1] = { value = sl, text = sl } end
+        return out, UI.Opt("enchantSlot") or "all"
+      end,
+      pick = function(v) UI.SetOpt("enchantSlot", v) end },
+    { label = "Sort", width = 130, tip = "By slot and name, or by the cost of the reagents",
+      choices = function()
+        return { { value = "slot", text = "Slot" }, { value = "cost", text = "Most expensive" }, { value = "cheap", text = "Cheapest" } }, UI.Opt("enchantSort") or "slot"
+      end,
+      pick = function(v) UI.SetOpt("enchantSort", v) end },
+  },
+  fetch = function(ctx)
+    if not (ns.Extra and ns.Extra.has) then return {}, "" end
+    local list = ns.Craft.Enchants({ mine = UI.Opt("enchantMine"), slot = UI.Opt("enchantSlot"), sort = UI.Opt("enchantSort") }, ctx.refresh)
+    if not list then return nil, "Pricing every enchant..." end
+    local items = {}
+    for _, e in ipairs(list) do items[#items + 1] = EnchantItem(e) end
+    return items, #items .. " enchants  ·  fee " .. math.floor(ns.Craft.Fee() * 100 + 0.5) .. "%  ·  " .. UI.SnapLabel()
+  end,
+  empty = function()
+    if not (ns.Extra and ns.Extra.has) then return "Enchant prices need the recipe data in DataExtra.lua from the PriceHistory Feed app." end
+    if UI.Opt("enchantMine") then return "No enchants at your Enchanting skill.\n\nPick All to see every enchant." end
+    return "No enchants match these filters."
+  end,
+  tip = function(tt, it) if it.data then UI.EstimateTip(tt, it.data) end end,
+  rowMenu = RecipeMenu,
 })
 
 -- Raid consumables ----------------------------------------------------------------------------------

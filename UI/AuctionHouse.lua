@@ -104,6 +104,27 @@ function UI.SearchAH(key)
   end
 end
 
+-- Search the auction house for every reagent of a recipe (enchants have no item to search for).
+function UI.SearchReagents(rc)
+  if not rc then return end
+  if not UI.AHOpen() then ns.Print("open the auction house first"); return end
+  local names = {}
+  for rid in pairs(rc.reagents or {}) do
+    local n = ns.NameOf(tostring(rid))
+    if n and not n:find("^Item %d+$") then names[#names + 1] = n end
+  end
+  table.sort(names)
+  local api = Auctionator and Auctionator.API and Auctionator.API.v1
+  if api and api.MultiSearchExact then
+    local tab = _G.AuctionatorTabs_Shopping
+    if tab and tab.Click then pcall(tab.Click, tab) end
+    if pcall(api.MultiSearchExact, CALLER, names) then return end
+  end
+  -- Without Auctionator the browse tab searches one name at a time: start with the first reagent.
+  local first = next(rc.reagents or {})
+  if first then UI.SearchAH(tostring(first)) end
+end
+
 function UI.CanExport()
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
   return api and api.CreateShoppingList and api.ConvertToSearchString and true or false
