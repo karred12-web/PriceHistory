@@ -1,6 +1,6 @@
 # PriceHistory Feed (Windows tray app)
 
-Keeps the Price History addon's `Data.lua` and `DataExtra.lua` current from your PC, and installs the addon itself. It runs the same engine as the homeserver (`feed/pricefeed.py`). It checks Umbral Market every 5 minutes, and every minute while a scan is due (see `feed/README.md`). When a new hourly scan is out, it fetches the scan into a local SQLite database and writes both Lua files straight into the addon folder. `/reload` in game to load them.
+Keeps the Price History addon's `Data.lua` and `DataExtra.lua` current from your PC, and installs the addon itself. Its engine is `feed/pricefeed.py`. It checks Umbral Market every 5 minutes, and every minute while a scan is due (see `feed/README.md`). When a new hourly scan is out, it fetches the scan into a local SQLite database and writes both Lua files straight into the addon folder. `/reload` in game to load them.
 
 ```
 Umbral Market API ◄─(check 1-5 min)────── PriceHistoryFeed.exe (tray)
@@ -54,7 +54,7 @@ Installing a newer Setup over an installed copy upgrades it in place. The instal
   Changing the folder, house, ruleset, days or sections downloads everything again.
 - If the old homeserver sync task (`PriceHistory feed sync`) is still enabled, the app logs a warning and the menu offers to turn it off. Otherwise that task keeps overwriting the files every 2 minutes.
 
-Run only one feed at a time: the app or the homeserver plus its sync task. Two feeds double the requests to Umbral.
+Run only one feed at a time. Two feeds double the requests to Umbral.
 
 ## Files
 
@@ -63,7 +63,7 @@ The program folder only holds the program. Data lives per Windows user in `%LOCA
 | File | What it is |
 | --- | --- |
 | `settings.json` | The settings above |
-| `prices.db` | SQLite: daily prices, hourly scans (14 days), variant days, item info, recipes. Same schema as the homeserver's |
+| `prices.db` | SQLite: daily prices, hourly scans (14 days), variant days, item info, recipes. Same schema `pricefeed.py` uses anywhere |
 | `status.json` | Summary of the last render; the Status window reads it at startup |
 | `feed.log` | One line per fetch and render, plus errors. Rotates at 1 MB |
 | `backup-<time>\` | The `Data.lua` and `DataExtra.lua` that were in the addon folder before the app first wrote there |
@@ -79,14 +79,14 @@ Both Lua files are written to temporary files first, then swapped in back to bac
 & "$env:LOCALAPPDATA\Programs\PriceHistory Feed\PriceHistoryFeed.exe" --import-from "C:\path\to\old\folder"
 ```
 
-## Starting fresh vs. the homeserver's database
+## Starting fresh vs. an older database
 
 A new `prices.db` gets everything Umbral serves: about 33 days of daily history today (Umbral keeps up to 90). Compared with a database that has been running for a while, it is missing these until they build up:
 
 - **Items that aren't listed right now.** Umbral's `/history` only covers items in the current scan. Each one comes back, with its full history, the next time it's listed.
 - **Hourly series** (48 h) and **variant daily values** (30 days). These come only from the app's own hourly scans, so they fill up while the PC is on. Hours when the PC is off stay empty.
 
-To carry history over instead, quit the app, copy the homeserver's `/var/lib/pricefeed/prices.db` to a folder next to a `settings.json`, and run `--import-from` on that folder.
+To carry history over from another copy instead, quit the app, put that copy's `prices.db` in a folder next to a `settings.json`, and run `--import-from` on that folder.
 
 ## Command line
 

@@ -1,30 +1,23 @@
 # PriceHistory price feed
 
-Fetches WoW: Forever auction prices from Umbral Market on the homeserver, then copies them into the addon on this PC.
-
-The same engine also runs on the PC alone, as the tray app in `app/` (see `app/README.md`). Run only one of the two.
+Fetches WoW: Forever auction prices from Umbral Market and renders them as the addon's `Data.lua` and `DataExtra.lua`. `pricefeed.py` is the engine; the Windows tray app in `app/` (see `app/README.md`) imports it and writes both files straight into the addon folder.
 
 ```
-Umbral Market API ◄─(poll 1-5 min)──── CT 103 "pricefeed" (192.168.1.13)
-  /houses  (~1 kB: newest scan time)  pricefeed.py poll: only when a new scan is published →
+Umbral Market API ◄─(poll 1-5 min)──── PriceHistoryFeed.exe (tray app on the PC)
+  /houses  (~1 kB: newest scan time)  pricefeed.poll: only when a new scan is published →
   /items   x3 (latest scan, hourly)   fetch → SQLite (keeps history past Umbral's 90 days)
   /history x3 (Horde hourly, others 3 h), /recipes (daily)
-                                    → /srv/pricefeed/Data.lua + DataExtra.lua + status.json
-                                    → python http.server :8080 (LAN only)
-                                          │
-PC: Sync-PriceFeed.ps1 (every 2 min)    ◄─┘  → AddOns\PriceHistory\Data.lua + DataExtra.lua → /reload
+                                    → AddOns\PriceHistory\Data.lua + DataExtra.lua → /reload
 ```
 
-The feed covers the three auction houses of EU set A (PvP): Alliance 110, Horde 113 (the main house) and Blackwater 116. To follow a different ruleset or main house, change `/etc/pricefeed.env`.
+The feed covers the three auction houses of EU set A (PvP): Alliance 110, Horde 113 (the main house) and Blackwater 116. To follow a different ruleset or main house, change it in the tray app's settings.
 
 ## Timing
 
 1. Blizzard publishes each auction house about once an hour, at a minute that drifts (lately around :33 to :38 UTC). The scan is labelled with the hour it belongs to.
 2. Umbral checks Blizzard every 5 min and stores the scan when it changes. `/houses` gives the scan hour as `updated` and when Umbral stored it as `scanned`. It caches `/houses` for 60 s and `/history` for up to 15 min.
-3. The timer runs `pricefeed.py poll` every minute, and poll asks `/houses` only when it is due: every 5 min, and every minute from 15 min before the next scan is expected (Umbral's `scanned` + 1 h) until it arrives or is 30 min late. When `/houses` reports a newer scan, the engine fetches it and renders. If an answer still serves the older scan, poll fetches only what is behind, 2 min later.
-4. The PC checks `status.json` every 2 min and downloads `Data.lua` only when `rendered` changes.
-
-New prices usually reach the addon folder 1 to 4 min after Umbral stores them, about 35 to 45 min after the scan hour. WoW only loads them on `/reload` or relog.
+3. The app polls every minute, and poll asks `/houses` only when it is due: every 5 min, and every minute from 15 min before the next scan is expected (Umbral's `scanned` + 1 h) until it arrives or is 30 min late. When `/houses` reports a newer scan, the engine fetches it and renders. If an answer still serves the older scan, poll fetches only what is behind, 2 min later.
+New prices usually reach the addon folder 1 to 3 min after Umbral stores them, about 35 to 45 min after the scan hour. WoW only loads them on `/reload` or relog.
 
 ## Data.lua format
 
@@ -39,7 +32,7 @@ The addon reads all four fields (older two-field files still work):
 - `names[itemID]`, `house`, `label`, `ts` (render time), `src`.
 - `scanned`: Blizzard publish time of the newest scan.
 - `every`: 3600, the publish interval.
-- `next`: estimated arrival of the next scan on the PC. It is scanned + every + the delay the last scan took + 120 s.
+- `next`: estimated arrival of the next scan on the PC. It is scanned + every + the delay the last scan took (+ `PF_SYNC_SECS` when something copies the files over afterwards; the tray app sets it to 0).
 
 All times are unix seconds. `status.json` carries `scanned`, `next` and `every` too.
 
@@ -66,15 +59,9 @@ Not included, because they need one request per item (Umbral asks for whole-hous
 - Umbral's 7-day hourly backfill
 - Variant history from before the feed started
 
-## Files
+## Running it without the tray app
 
-| File | Where it goes |
-| --- | --- |
-| `pricefeed.py` | `/opt/pricefeed/` on the container |
-| `deploy/pricefeed.env` | `/etc/pricefeed.env` |
-| `deploy/*.service`, `deploy/*.timer` | `/etc/systemd/system/` |
-| `deploy/install.sh` | Run once as root on the container; it installs all of the above |
-| `Sync-PriceFeed.ps1` | Downloads both Lua files and replaces them together. Copied to `C:\Users\Alexander\PriceFeed\`. The Task Scheduler entry "PriceHistory feed sync" runs it every 2 minutes and at logon. It logs updates and failures to `sync.log` next to itself, keeps the last rendered stamp in `last-rendered.txt`, and the original `Data.lua` is saved as `Data.lua.bak` in the addon folder |
+`pricefeed.py` is standard library only and still reads its settings from environment variables (`PF_REGION`, `PF_SET`, `PF_FACTION`, `PF_DB`, `PF_OUT`, `PF_EXTRA_SKIP`, ...; see the top of the file), so `python pricefeed.py poll` works on any machine with Python 3. The homeserver container that used to run it this way (CT 103, with systemd units and a PC sync task) was removed on 2026-12-13; its last backup is `vzdump-lxc-103-2026_12_13-01_35_12.tar.zst` on the homeserver's `local` storage, and the deploy files are in git history before that date.
 
 ## Umbral Market terms
 

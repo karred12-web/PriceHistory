@@ -11,14 +11,14 @@ end
 
 -- Data -------------------------------------------------------------------------------------
 Reg("Data", 10, { kind = "choice", order = 10, label = "Price data", width = 220,
-  tip = "Umbral Market: every auction on your realm, refreshed hourly by the homeserver feed.\nAuctionator: only your own scans.",
+  tip = "Umbral Market: every auction on your realm, refreshed hourly by the Price History Feed app.\nAuctionator: only your own scans.",
   choices = function()
     return { { value = "external", text = "Umbral Market (preferred)" }, { value = "auctionator", text = "Your Auctionator scans" } },
       ns.UseFeed() and "external" or "auctionator"
   end,
-  set = function(v) if not ns.SetSource(v) then ns.Print("no external data loaded; Data.lua isn't the homeserver feed") end end })
+  set = function(v) if not ns.SetSource(v) then ns.Print("no external data loaded; Data.lua isn't from the feed app") end end })
 Reg("Data", 10, { kind = "info", order = 20, text = function()
-  if not ns.HAS_FEED then return "No Umbral feed is loaded. Set up the homeserver feed to get every auction, other houses, TSM sales and recipes." end
+  if not ns.HAS_FEED then return "No Umbral feed is loaded. Install the Price History Feed app on this PC to get every auction, other houses, TSM sales and recipes." end
   local nxt, scanned = ns.NextData()
   local D = ns.Data
   local left = nxt and nxt - time()

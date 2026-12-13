@@ -19,7 +19,7 @@ Standard library only. Usage:
     pricefeed.py render    # write the Lua files and status.json from the DB
     pricefeed.py run       # fetch, then render, unconditionally
 
-Settings come from environment variables (see pricefeed.env), or from configure()
+Settings come from environment variables (PF_*, below), or from configure()
 when another program (the Windows tray app in app/) imports this module.
 """
 import datetime
@@ -51,7 +51,7 @@ VD_DAYS = int(os.environ.get("PF_VD_DAYS", "30"))                # days of varia
 EXTRA_SKIP = {p.strip() for p in os.environ.get("PF_EXTRA_SKIP", "").split(",") if p.strip()}
 OTHER_HISTORY_EVERY = 3 * 3600   # daily history of the non-main houses changes slowly
 RECIPES_EVERY = 86400
-PC_SYNC_SECS = int(os.environ.get("PF_SYNC_SECS", "120"))  # how often Sync-PriceFeed.ps1 checks status.json
+PC_SYNC_SECS = int(os.environ.get("PF_SYNC_SECS", "120"))  # delay of a copy step after render (0 when written in place)
 EVERY = 3600                     # Blizzard publishes each house hourly
 # How often poll() really asks /houses. The timer (and the tray app) call it every minute.
 SLOW_POLL = 300    # while no scan is due

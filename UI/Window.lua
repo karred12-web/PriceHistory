@@ -65,7 +65,7 @@ local function ReloadTip(tt)
       local left = nxt - time()
       tt:AddDoubleLine("Next update", date("%H:%M", nxt) .. (left > 0 and (" (in " .. Countdown(left) .. ")") or " (probably here)"), 0.8, 0.8, 0.8, 1, 1, 1)
     end
-    tt:AddLine("Your homeserver pushes new data to this PC automatically. WoW only reads it when the interface loads, so this reloads the UI.", 0.6, 0.6, 0.6, true)
+    tt:AddLine("The Price History Feed app writes new data into the addon folder automatically. WoW only reads it when the interface loads, so this reloads the UI.", 0.6, 0.6, 0.6, true)
   else
     tt:AddLine("Reloads the interface.", 0.6, 0.6, 0.6, true)
   end
@@ -120,7 +120,7 @@ local function BuildHeader()
     { value = "external", text = "Umbral", w = 62, tip = SourceTip },
     { value = "auctionator", text = "Auctionator", w = 78, tip = SourceTip },
   }, 20, function(v)
-    if not ns.SetSource(v) then ns.Print("no external data loaded; Data.lua isn't the homeserver feed"); UI.UpdateHeader() end
+    if not ns.SetSource(v) then ns.Print("no external data loaded; Data.lua isn't from the feed app"); UI.UpdateHeader() end
   end)
   header.source:SetPoint("RIGHT", header.status, "LEFT", -8, 0)
 

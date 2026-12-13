@@ -1,6 +1,6 @@
 # Price History
 
-A World of Warcraft: Forever addon that shows long-term auction house price history and suggests buy-and-repost, cross-faction and crafting deals. It combines your own Auctionator scans with an optional market feed from Umbral Market, run from a homeserver.
+A World of Warcraft: Forever addon that shows long-term auction house price history and suggests buy-and-repost, cross-faction and crafting deals. It combines your own Auctionator scans with an optional market feed from Umbral Market, run by a small tray app on your PC.
 
 Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). Pre-raid BiS lists: timesaver.gg.
 
@@ -68,7 +68,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 
 **By hand:**
 1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Raid.lua`, `Utility.lua`, `Bindings.xml` and the `UI` folder into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\` (the release's `PriceHistory-<version>.zip` holds them in that folder).
-2. Optional: a feed writes `Data.lua` and `DataExtra.lua` into the addon folder: the app above, or the homeserver feed in `feed/README.md`.
+2. Optional: a feed writes `Data.lua` and `DataExtra.lua` into the addon folder: the app above (its engine is described in `feed/README.md`).
 3. Restart the game client fully. WoW reads a new `.toc` file list only on a full restart; `/reload` is enough for new data afterwards.
 
 Without a feed, the addon runs on Auctionator scans (and `Data.lua`, if one is there). The cross-house, TSM, crafting, variant and hourly features need `DataExtra.lua`.
@@ -143,7 +143,7 @@ Umbral Market's data is free on two conditions: credit "Data by Umbral Market" w
 | `UI/` | The interface: window and hosts, lists, item page, chart, settings, auction house, tooltips, minimap button, commands |
 | `Utility.lua` | Generated pre-BiS and consumable tables; see `tools/` |
 | `Data.lua` | Seed snapshot |
-| `feed/` | The homeserver price feed. See `feed/README.md` |
+| `feed/` | The price feed engine the app runs. See `feed/README.md` |
 | `tools/gen_utility.py`, `tools/bis_raw.txt` | Rebuild `Utility.lua` from the raw pre-BiS lists |
 | `tools/test.lua` | Headless Lua 5.1 test with a mocked WoW API |
 | `AGENTS.md` | How to work on this project, including with AI agents |

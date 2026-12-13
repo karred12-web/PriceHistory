@@ -1,4 +1,4 @@
--- Extra Umbral Market data from DataExtra.lua (homeserver feed): the other auction houses,
+-- Extra Umbral Market data from DataExtra.lua (the price feed): the other auction houses,
 -- latest scans, TSM region sales, item info, random-suffix variants, hourly prices and recipes.
 -- Everything returns nil or {} when DataExtra.lua is missing, so the addon works without it.
 -- Price data shown from here must carry the "Data by Umbral Market" credit.
