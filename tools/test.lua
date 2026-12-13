@@ -240,6 +240,13 @@ print("  style now", ov.chart.spec.style, " button", ov.style.text:GetText())
 ov.style.scripts.OnClick(ov.style)
 
 print("== Hourly ranges")
+-- Hourly prices live in DataExtra.lua; without it (CI) the chart says where they come from.
+if not EXTRA then
+  for _, b in ipairs(ov.ranges.buttons) do if b.value == "48H" then b.scripts.OnClick(b) end end
+  local msg = ov.chart.spec.message
+  print("  48H without DataExtra.lua:", (tostring(msg):gsub("\n", " / ")))
+  check(msg and msg:find("Umbral feed") ~= nil, "hourly ranges explain they need the Umbral feed")
+else
 local hmeta = select(2, ns.Extra.Hourly(13463))
 local scannedHours = {}
 for x = 0, hmeta.n - 1 do if hmeta.scanned[x] then scannedHours[#scannedHours + 1] = date("%H:%M", hmeta.base + x * hmeta.step) end end
@@ -265,6 +272,7 @@ for _, x in ipairs({ cv.to, cv.to - 1 }) do
 end
 ov.chart.hit.mouse = false
 check(GameTooltip.lines[1] and true, "hourly hover fills the tooltip")
+end
 for _, b in ipairs(ov.ranges.buttons) do if b.value == "30D" then b.scripts.OnClick(b) end end
 
 print("== Vendor prices")
@@ -275,10 +283,15 @@ local bl = M.Evaluate({ id = 13468, price = 110000, prev = { 110000, 112000, 111
 check(bl.kind ~= "vendor", "Black Lotus at 11g is no vendor flip (" .. tostring(bl.verdict) .. ")")
 local vf = M.Evaluate({ id = 13468, price = 500, prev = {}, qtyNow = 3, presence = 1 }, { minProfit = 1, minValue = 0, minLiq = 0, floor = 0 }, ns.Today())
 check(vf.kind == "vendor" and vf.sell == 1000, "a listing below the 10s sell price is a vendor flip")
-local vp, vest = M.PriceOf(18256)
-print("  Imbued Vial: price of", g(vp), vest and "(vendor)" or "", " auction house", g(ns.Extra.Snap(ns.Extra.MAIN, 18256).mkt))
-check(vp == 2000 and vest, "Imbued Vial costs the merchant price, cheaper than the auction house")
-check(select(2, M.PriceOf(13468)) == false, "Black Lotus costs its auction house price, cheaper than the merchant")
+-- Comparing with the auction house needs today's prices from the live feed.
+if EXTRA then
+  local vp, vest = M.PriceOf(18256)
+  print("  Imbued Vial: price of", g(vp), vest and "(vendor)" or "", " auction house", g(ns.Extra.Snap(ns.Extra.MAIN, 18256).mkt))
+  check(vp == 2000 and vest, "Imbued Vial costs the merchant price, cheaper than the auction house")
+  check(select(2, M.PriceOf(13468)) == false, "Black Lotus costs its auction house price, cheaper than the merchant")
+else
+  print("  (no auction house comparison without DataExtra.lua)")
+end
 
 print("== Item tooltip")
 GameTooltip.lines = {}
@@ -350,11 +363,16 @@ for _, t in ipairs(d.tabs.tabs) do if t.id == "market" then t.scripts.OnClick(t)
 print("  -- Market tab")
 sheet(d.pages.market.sheet.lines)
 for _, t in ipairs(d.tabs.tabs) do if t.id == "craft" then t.scripts.OnClick(t) end end
+-- The Crafting tab needs recipes from DataExtra.lua; without it the page is never built.
+local function craftSheet()
+  if d.pages.craft then sheet(d.pages.craft.sheet.lines)
+  else check(not EXTRA, "Crafting tab built"); print("    (no Crafting tab without DataExtra.lua)") end
+end
 print("  -- Crafting tab")
-sheet(d.pages.craft.sheet.lines)
+craftSheet()
 print("  -- Crafting tab, Dreamfoil (a reagent)")
 UI.Select("13463")
-sheet(d.pages.craft.sheet.lines)
+craftSheet()
 for _, t in ipairs(d.tabs.tabs) do if t.id == "overview" then t.scripts.OnClick(t) end end
 
 print("== Search")
@@ -523,7 +541,12 @@ print("  overlays in Auctionator mode:", ov.chart.spec.overlays and #ov.chart.sp
 SlashCmdList.PRICEHISTORY("source external")
 SlashCmdList.PRICEHISTORY("")
 check(not win:IsShown(), "/ph toggles the window closed")
-check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+-- The seed Data.lua (CI) is an old Auctionator snapshot, not an Umbral feed, so it shows no credit.
+if ns.UseFeed() or EXTRA then -- a live feed run must show the credit
+  check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+else
+  check(UI.header.credit:GetText() == "Your Auctionator scans", "no feed: header names Auctionator scans")
+end
 collectgarbage("collect")
 print(string.format("Lua memory at end %.0f MB", collectgarbage("count") / 1024))
 if ERRORS > 0 then print(ERRORS .. " error(s)"); os.exit(1) end
