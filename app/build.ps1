@@ -14,8 +14,8 @@ $py = Join-Path $venv "Scripts\python.exe"
 $build = Join-Path $here "build"
 $dist = Join-Path $here "dist"
 
-$version = (Select-String -Path (Join-Path $here "feedapp.py") -Pattern '^APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
-if (-not $version) { throw "APP_VERSION not found in feedapp.py" }
+$version = (Select-String -Path (Join-Path $here "core.py") -Pattern '^APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+if (-not $version) { throw "APP_VERSION not found in core.py" }
 $addonVersion = (Select-String -Path (Join-Path $root "PriceHistory.toc") -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
 Write-Host "PriceHistory Feed $version, bundling the Price History addon $addonVersion"
 
@@ -61,7 +61,8 @@ $addon = @("PriceHistory.toc", "Bindings.xml") + $tocFiles | ForEach-Object {
 }
 
 & $py -m PyInstaller --noconfirm --clean --onedir --windowed --name PriceHistoryFeed `
-  --icon $ico --version-file $verFile --paths (Join-Path $root "feed") --hidden-import pystray._win32 `
+  --icon $ico --version-file $verFile --paths (Join-Path $root "feed") --paths $here --hidden-import pystray._win32 `
+  --hidden-import gui --collect-data sv_ttk `
   @addon --distpath $dist --workpath (Join-Path $build "work") --specpath $build `
   (Join-Path $here "feedapp.py")
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
