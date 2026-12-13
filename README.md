@@ -47,15 +47,18 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 
 - WoW: Forever client (interface 16001).
 - [Auctionator](https://www.curseforge.com/wow/addons/auctionator). Optional, but needed for docking, your own scans and the archive.
-- Optional: the price feed in `feed/` on a Linux box (here a Proxmox LXC) and a scheduled sync on the PC.
+- Optional: a price feed: the PriceHistory Feed app on Windows (`app/`), or the feed in `feed/` on a Linux box with a scheduled sync on the PC.
 
 ## Install
 
-1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Utility.lua`, `Bindings.xml` and `Data.lua` into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\`.
-2. Optional: set up the feed with `feed/README.md`. The feed replaces `Data.lua` and adds `DataExtra.lua` in the addon folder.
+**With the PriceHistory Feed app (Windows):** run `PriceHistoryFeed-Setup-<version>.exe` from the release. The app finds WoW: Forever, installs the addon, and keeps its prices current from then on. Restart the game client fully after the first install. See `app/README.md`.
+
+**By hand:**
+1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Utility.lua` and `Bindings.xml` into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\` (the release's `PriceHistory-<version>.zip` holds them in that folder).
+2. Optional: a feed writes `Data.lua` and `DataExtra.lua` into the addon folder: the app above, or the homeserver feed in `feed/README.md`.
 3. Restart the game client fully. WoW reads a new `.toc` file list only on a full restart; `/reload` is enough for new data afterwards.
 
-Without the feed, the addon runs on Auctionator and the shipped `Data.lua` snapshot. The cross-house, TSM, crafting, variant and hourly features need `DataExtra.lua`.
+Without a feed, the addon runs on Auctionator scans (and `Data.lua`, if one is there). The cross-house, TSM, crafting, variant and hourly features need `DataExtra.lua`.
 
 ## Using it
 

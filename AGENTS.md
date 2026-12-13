@@ -69,7 +69,7 @@ The game copy lives in `C:\Program Files (x86)\World of Warcraft\_forever_\Inter
 ## The feed
 
 `feed/pricefeed.py` fetches Umbral Market and renders both Lua files. It runs in one of two places, never both at once:
-- **PC tray app** (`app/`, see `app/README.md`): `PriceHistoryFeed.exe` imports `pricefeed.py` and writes straight into the addon folder. Rebuild with `app/build.ps1` after changing either file.
+- **PC tray app** (`app/`, see `app/README.md`): `PriceHistoryFeed.exe` imports `pricefeed.py` and writes straight into the addon folder. It also carries the addon files and installs or updates them. `app/build.ps1` builds `PriceHistoryFeed-Setup-<version>.exe` (PyInstaller folder build plus Inno Setup); rebuild after changing `feedapp.py`, `pricefeed.py` or the addon files. Raise `APP_VERSION` in `feedapp.py` for each build, and the toc `## Version` when the addon changes, so installed copies get offered the update. The installed app keeps its data in `%LOCALAPPDATA%\PriceHistoryFeed`.
 - **Homeserver**: CT 103 (`ssh homeserver`, then `pct exec 103`) renders to `/srv/pricefeed`, and the PC's `PriceHistory feed sync` task copies the files every 2 minutes.
 
 Before reading or changing the `Data.lua` or `DataExtra.lua` formats, read `feed/README.md`. `pricefeed.py` stays standard-library only and keeps working from environment variables on the server; the tray app sets the same settings with `pricefeed.configure()`.
