@@ -4,11 +4,18 @@ A WoW: Forever addon (Lua 5.1, interface 16001) plus its price feed, which runs 
 
 ## Making a change
 
+Work happens on GitHub (`karred12-web/PriceHistory`), not only on this PC. Every change lives on a branch pushed to GitHub and lands through a pull request:
+- Start from `origin/main`, on a `claude/<topic>` branch. Never commit to `main` locally, never merge branches locally, and never leave work on a branch that exists only on this PC.
+- Commit and push to the branch as you go; open a draft PR once the first commit is pushed, and mark it ready when the steps below are done. The PR body says what changed, what the tests showed and what still needs checking in the real client.
+- The `Test` workflow (`.github/workflows/test.yml`) runs `tools/test.lua` against the seed `Data.lua` and byte-compiles the Python on every PR. It must be green. It can't see the live feed, so it doesn't replace the homeserver run in step 3.
+- The user merges PRs on GitHub. Don't merge them yourself or enable auto-merge unless asked. After a merge, delete the branch and its worktree.
+- Steps 3 and 4 need this PC (the homeserver and the game folder). A cloud session can do steps 1, 2 and 5 and lean on CI, and says in the PR that the live-feed test and install are still to do.
+
 1. **Locate.** Find the owning file in *Architecture* below, and read the code you'll touch. Done when you can name every function your change affects.
 2. **Edit.** Follow the *Invariants*. Keep load order and the `ns` sharing intact. Done when the change is complete in every file it touches, including tooltip, list, item page and settings text that describes the behaviour.
 3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, then run it on the pricefeed container (see *Headless test*). Done when it prints `OK`, the output for your feature shows real values from the live feed, and nothing else in the output changed unexpectedly.
 4. **Install.** Back up the installed copies of the files you changed, then copy the addon files into the game folder (see *Install*). Done when `cmp` shows each installed file is identical to the project copy.
-5. **Report.** Tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes). Commit and push only when the user asks.
+5. **Report.** Push the last commits and update the PR, then tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes), with the PR link.
 
 ## Architecture
 
