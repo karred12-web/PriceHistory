@@ -1,6 +1,6 @@
 # Price History
 
-A World of Warcraft: Forever addon that shows long-term auction house price history and suggests buy-and-repost, cross-faction and crafting deals. It combines your own Auctionator scans with an optional market feed from Umbral Market, run by the PriceHistory Feed app on your PC.
+A World of Warcraft: Forever addon that shows long-term auction house price history and suggests buy-and-repost, cross-faction and crafting deals, and prices enchants. It combines your own Auctionator scans with an optional market feed from Umbral Market, run by the PriceHistory Feed app on your PC.
 
 Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). Pre-raid BiS lists: timesaver.gg.
 
@@ -15,7 +15,8 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 **Lists** (the left pane)
 - **Watchlist**, **Recent** and search (by name or item ID; shift-click an item into the search box to open it).
 - **Flips**, with filters for the kind (repost, cross-house, vendor), minimum value, minimum profit and liquidity.
-- **Crafting**, filtered to your recipes or all, and to one profession.
+- **Crafting**, filtered to your recipes or all, and to one profession. Show **Profitable** crafts, or what's **Cheaper to craft** or **Cheaper to buy** right now: what one item costs to craft against its auction house price, most gold saved first.
+- **Enchants**: every enchant with what its reagents cost now and usually (14-day median), and the price to charge: the reagents plus your enchanting fee, or the fee alone when the customer brings the reagents. Filter by slot or your skill, sort by cost. Click one for its recipe page; right-click to search its reagents or send them to an Auctionator shopping list. `/ph enchants`.
 - **Raid**: the consumables a spec brings to Barrow Deeps, Hyjal Summit or Onyxia's Lair, as essentials or a full min-max kit, with how many to buy for the raid's length and boss count and what the kit costs today. Opens on your class; send the kit to an Auctionator shopping list. `/ph raid`.
 - **Market**: the newest scan as biggest moves, risers, fallers, most valuable or most listed.
 - **Bags**: what the tradeable items in your bags are worth at market price.
@@ -34,9 +35,10 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - **Overview:** the chart, a stats strip (now, median, low, high, listed, data points) and an advice bar with the verdict and the auction house prices: post at, buy under, the usual price and what a vendor pays.
 - **Chart:** 12H, 24H and 48H hourly ranges, and 7D, 30D, 90D, 1Y and All daily ranges; the market price as a line (or bars), cheapest buyouts as ticks, the period median, the other auction houses as coloured lines and units listed as a volume strip. Hover any day or hour for the details. Hours the feed app didn't scan (the PC was off) are filled: your watchlist, recent items and top flips get the real hourly prices from Umbral, every other item shows that day's price, dimmed.
 - **Market tab:** category, liquidity and demand with the reasons, who uses the item, TSM sales, every auction house's price and listings, and the full flip analysis.
-- **Crafting tab:** the best recipe that makes the item with each reagent's cost, and the recipes that use it.
+- **Crafting tab:** craft or buy: what one costs to craft from the cheapest recipe against the auction house price, today and usually, with the verdict (craft and sell, craft it for yourself, or buy it). Then each reagent's cost now and usually, reagents you could craft for less, the item that teaches the recipe and its price, other recipes for the item, and the recipes that use it.
+- **Recipe page** (enchants, which make no item): the price to charge, the reagents now and usually, the slot and the formula that teaches it.
 
-**Settings page:** data source, tooltips, docking, the auction house tab, following Auctionator's selection, scale, minimap button, chart defaults, and the archive and feed status.
+**Settings page:** data source, tooltips, docking, the auction house tab, following Auctionator's selection, the enchanting fee, scale, minimap button, chart defaults, and the archive and feed status.
 
 **Prices you can trust**
 - The main price is a robust price: Umbral's market value, the average of the cheapest 15% of units, or your Auctionator low with one-off listings filtered out.
@@ -48,6 +50,8 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - **Cross-house flips** between your auction house and the neutral one (Blackwater), only where the neutral house visibly trades the item. Needs Blackwater shown in the settings (off by default).
 - **Vendor flips:** items listed below what a vendor pays for them (the item's sell price from the game).
 - **Crafting margins:** profitable recipes ranked by profit and liquidity, filtered to your professions at your skill. Hovering a recipe shows the cost of every reagent.
+- **Craft or buy:** every recipe's cost per item against the item's auction house price, for anything you need or could sell.
+- **Enchant prices:** what to charge for every enchant, and whether its reagents are cheap or dear against their usual price.
 - **Latest:** a snapshot of the newest scan, sorted by biggest move, highest value or most units listed.
 
 **Item knowledge**
@@ -74,7 +78,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 **With the PriceHistory Feed app (Windows):** run `PriceHistoryFeed-Setup-<version>.exe` from the release. The app finds WoW: Forever, installs the addon, and keeps its prices current from then on. Restart the game client fully after the first install. See `app/README.md`.
 
 **By hand:**
-1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Raid.lua`, `Utility.lua`, `Bindings.xml` and the `UI` folder into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\` (the release's `PriceHistory-<version>.zip` holds them in that folder).
+1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Craft.lua`, `Raid.lua`, `Utility.lua`, `Bindings.xml` and the `UI` folder into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\` (the release's `PriceHistory-<version>.zip` holds them in that folder).
 2. Optional: a feed writes `Data.lua` and `DataExtra.lua` into the addon folder: the app above (see `feed/README.md` for the formats).
 3. Restart the game client fully. WoW reads a new `.toc` file list only on a full restart; `/reload` is enough for new data afterwards.
 
@@ -131,6 +135,13 @@ The list filters are dropdowns above each list:
   - **Buying on the neutral house and selling on yours** uses your house's fair price.
   - **Selling on the neutral house** pays its 15% cut. It's only suggested when the item was listed there on at least 7 of the last 14 days, has at least 3 auctions up now, and its quantity dropped on at least 3 of the last 7 days. The target is the median cheapest buyout there.
 - **Crafting:** reagents cost their current market price, or a merchant's price when that's cheaper. Merchant prices come from Auctionator, which records them when you open a vendor. A reagent that isn't on the auction house is estimated at 4× what a vendor pays for it. A craft must make your minimum profit, a 10% return and your liquidity floor.
+- **Craft or buy and enchants** (`Craft.lua`): each reagent costs its current price as above, and its usual price is the median of the 14 days before the latest one (a vendor's price is the same both ways). One item costs the reagents ÷ the number a craft makes; it's compared with the item's auction house price:
+  - **Craft and sell** when selling it at 0.99 × that price, minus the 5% cut, returns at least 10% over the reagents.
+  - **Craft it if you need one** when crafting is cheaper than buying but there's no margin to sell.
+  - **Buy it** when the auction house is cheaper than the reagents.
+  - An item whose price today is over 3× or under half its usual price is judged on its usual price, and left out of the Cheaper to craft and Cheaper to buy lists.
+  - A reagent that another recipe makes for at least 5% less than it costs to buy is pointed out, with the total using it.
+- **Enchant price:** the reagents at today's prices plus your enchanting fee (10% by default; none, 5%, 15%, 20% or 25% in the settings), rounded up to whole gold over 10g and to 10s over 1g. The fee alone is the price when the customer brings the reagents.
 
 ## Data sources
 
@@ -151,6 +162,7 @@ Umbral Market's data is free on two conditions: credit "Data by Umbral Market" w
 | `PriceHistory.lua` | Data access, robust prices, names and search, archive and game events (no interface) |
 | `Extra.lua` | Reads `DataExtra.lua` |
 | `Market.lua` | Categories, liquidity, demand outlook, flips, cross-house flips, crafting and posting advice |
+| `Craft.lua` | Craft estimates: reagent costs now and usually, enchant prices and craft-or-buy verdicts |
 | `UI/` | The interface: window and hosts, lists, item page, chart, settings, auction house, tooltips, minimap button, commands, guild chat answers |
 | `Utility.lua` | Generated pre-BiS and consumable tables; see `tools/` |
 | `Data.lua` | Seed snapshot |
@@ -171,5 +183,6 @@ See `AGENTS.md` for the change workflow, the headless test, install steps and th
 - TSM sales are region-wide, not per realm.
 - Umbral's prices are what's listed, not what sold.
 - The demand outlook is a dated estimate. The dates for the spring and summer 2027 content aren't public yet.
-- Crafting doesn't know which recipes you've learned (only your skill level) or recipe cooldowns, such as transmutes and Mooncloth.
+- Crafting and enchants don't know which recipes you've learned (only your skill level) or recipe cooldowns, such as transmutes and Mooncloth.
+- Enchant prices are what the reagents cost plus your fee, not what enchanters charge: there's no market data for enchanting services.
 - Hourly prices cover the last 48 hours. Hours the feed app missed are backfilled for up to 60 items (watchlist, recent, top flips, saved when you log out or /reload) and drawn from the daily price for the rest.

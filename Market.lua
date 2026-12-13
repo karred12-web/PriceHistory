@@ -597,4 +597,4 @@ function M.Advice(key)
   end
   return a
 end
-M.AH_CUT, M.NEUTRAL_CUT = AH_CUT, NEUTRAL_CUT
+M.AH_CUT, M.NEUTRAL_CUT, M.UNDERCUT = AH_CUT, NEUTRAL_CUT, UNDERCUT

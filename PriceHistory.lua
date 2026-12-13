@@ -563,6 +563,12 @@ local function InitDB()
   o.scale = o.scale or 1
   o.flipKind = o.flipKind or "all"
   o.craftProf = o.craftProf or "all"
+  -- Crafting and enchants (5.8)
+  o.craftShow = o.craftShow or "profit"   -- Crafting list: "profit", "craft" (cheaper to craft) or "buy"
+  if o.enchantMine == nil then o.enchantMine = false end
+  o.enchantSlot = o.enchantSlot or "all"
+  o.enchantSort = o.enchantSort or "slot"
+  o.enchantFee = o.enchantFee or 0.1     -- added to the reagents in the price to charge for an enchant
   o.detailTab = o.detailTab or "overview"
   o.minimap = o.minimap or { angle = 200 }
   -- answer "!ph <item>" from guild chat: "whisper", "guild" or "off" (5.5 stored true or false)

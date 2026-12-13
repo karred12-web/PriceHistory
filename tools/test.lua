@@ -711,9 +711,168 @@ rows(3)
 UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
 print("  row 1 tooltip:")
 tip()
-UI.viewById.craft.filters[2].pick("alchemy"); UI.RefreshList()
+UI.viewById.craft.filters[3].pick("alchemy"); UI.RefreshList()
 print("  alchemy only:", UI.listPane.status:GetText())
-UI.viewById.craft.filters[2].pick("all"); UI.RefreshList()
+UI.viewById.craft.filters[3].pick("all"); UI.RefreshList()
+
+print("== Craft estimator")
+local K = ns.Craft
+-- A made-up enchant from two vendor reagents (Auctionator's merchant cache has both), so the math
+-- runs without DataExtra.lua too: cost = each reagent's price x count, charge = cost + fee, rounded up.
+local fake = { name = "Enchant Test - Shiny", prof = "enchanting", reagents = { [18256] = 3, [13468] = 1 }, spell = 1, taught = {} }
+local fe = K.Estimate(fake)
+local want = ns.Market.PriceOf(18256) * 3 + ns.Market.PriceOf(13468)
+print(string.format("  test enchant: cost %s usual %s charge %s fee only %s (fee %d%%)", g(fe.cost), g(fe.usual), g(fe.charge), g(fe.feeOnly), fe.fee * 100))
+check(fe.enchant and fe.kind == "enchant" and fe.cost == want, "an enchant costs its reagents (" .. g(want) .. ")")
+check(fe.charge == K.Nice(want * 1.1) and fe.charge >= want * 1.1 and fe.feeOnly == K.Nice(want * 0.1), "price to charge is reagents + 10% fee, rounded up")
+check(K.Nice(123456) == 130000 and K.Nice(54321) == 55000 and K.Nice(4321) == 4400, "rounding: whole gold over 10g, 10s over 1g, 1s below")
+check(select(1, K.SlotOf("Enchant Chest - Greater Stats")) == "Chest" and select(2, K.SlotOf("Enchant Off-Hand - Shield")) == "Shield", "slot parsed from the enchant name")
+local missing = K.Estimate({ name = "Enchant Test - Unpriced", prof = "enchanting", reagents = { [999999] = 1 } })
+check(missing.cost == nil and missing.missing == 1 and missing.kind == "unknown", "a reagent without a price leaves the cost unknown")
+
+if EXTRA then
+  local E = ns.Extra
+  -- Every recipe is priced in a pass spread over frames.
+  check(K.All(function() end) == nil, "the full pass runs over frames")
+  RunTimers()
+  local allE = K.All()
+  local nEnch, priced = 0, 0
+  for _, e in ipairs(allE) do if e.enchant and e.prof == "enchanting" then nEnch = nEnch + 1; if e.cost then priced = priced + 1 end end end
+  print(string.format("  %d recipes estimated, %d enchants (%d with every reagent priced)", #allE, nEnch, priced))
+  check(#allE == #E.Recipes() and nEnch > 100 and priced > nEnch / 2, "every recipe estimated, most enchants priced")
+  -- One real enchant, checked by hand.
+  local mi
+  for _, e in ipairs(allE) do if e.name == "Enchant 2H Weapon - Major Intellect" then mi = e end end
+  if mi and mi.cost then
+    local sumNow = 0
+    for rid, n in pairs(mi.recipe.reagents) do sumNow = sumNow + ns.Market.PriceOf(rid) * n end
+    print(string.format("  2H Major Intellect: reagents %s (usually %s, %+.0f%%), charge %s", g(mi.cost), g(mi.usual), (mi.trend or 0) * 100, g(mi.charge)))
+    check(math.abs(mi.cost - sumNow) < 1 and mi.charge == K.Nice(sumNow * 1.1), "Major Intellect priced from its reagents' live prices")
+  else
+    check(false, "Enchant 2H Weapon - Major Intellect has a price")
+  end
+  -- Craft or buy for a few items, against the auction house.
+  for _, id in ipairs({ 12360, 13444, 12655 }) do
+    local fi = K.ForItem(id)[1]
+    if fi then print(string.format("  %-24s craft %-9s AH %-9s (usually %s)  %s", NAMES[id] or id, g(fi.unit), g(fi.value), g(fi.valueUsual), fi.verdict)) end
+  end
+  local ab = K.ForItem(12360)[1]
+  check(ab and ab.unit and ab.value and math.abs(ab.save - (ab.value - ab.unit)) < 1 and ab.kind ~= "unknown", "Arcanite Bar: craft cost compared with the auction house")
+  -- A product listed far off its usual price is judged on the usual price.
+  local odd = 0
+  for _, e in ipairs(allE) do
+    if e.odd then
+      odd = odd + 1
+      if not (e.value == e.valueUsual and (e.valueNow > e.value * 3 or e.valueNow < e.value * 0.5)) then check(false, e.name .. " one-off handled") end
+      if odd <= 3 then print(string.format("  one-off: %-28s today %s, usually %s: %s", e.name, g(e.valueNow), g(e.value), e.kind)) end
+    end
+  end
+  print("  products with a one-off price today:", odd)
+  collectgarbage("collect")
+  local withPass = collectgarbage("count")
+  K.Invalidate(); collectgarbage("collect")
+  print(string.format("  the estimates hold %.1f MB", (withPass - collectgarbage("count")) / 1024))
+  K.All(function() end); RunTimers()
+else
+  check(K.All(function() end) == nil, "pass starts")
+  RunTimers()
+  check(#K.All() == 0, "no recipes without DataExtra.lua")
+end
+
+print("== Enchants view")
+SlashCmdList.PRICEHISTORY("enchants")
+check(UI.page == "enchant", "/ph enchants opens the Enchants view")
+RunTimers(); UI.RefreshList()
+print("  status:", UI.listPane.status:GetText())
+if EXTRA then
+  rows(6)
+  local ev2 = UI.viewById.enchant
+  UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
+  print("  row 1 tooltip:")
+  tip()
+  ev2.filters[2].pick("Chest"); UI.RefreshList()
+  local chestOnly, n = true, 0
+  for _, it in ipairs(UI.list.items) do n = n + 1; if not it.title:find("^Enchant Chest %- ") then chestOnly = false end end
+  print("  chest only:", UI.listPane.status:GetText())
+  check(n > 0 and chestOnly, "slot filter keeps only chest enchants")
+  ev2.filters[3].pick("cost"); UI.RefreshList()
+  local sorted, last = true, math.huge
+  for _, it in ipairs(UI.list.items) do
+    local c = it.data.cost
+    if c then if c > last then sorted = false end; last = c end
+  end
+  check(sorted, "most expensive first")
+  rows(3)
+  -- Clicking an enchant opens its recipe page; picking an item goes back to the item page.
+  local first = UI.list.rows[1]
+  first.scripts.OnClick(first, "LeftButton")
+  check(UI.state.recipe == first.item.recipe and UI.state.key == nil, "clicking an enchant selects its recipe")
+  check(d.header.name:GetText():find(first.item.title, 1, true) ~= nil and not d.header.watch:IsShown() and not d.tabs:IsShown(), "recipe page header: enchant name, no watch button or tabs")
+  check(first.sel:IsShown(), "the enchant row is highlighted")
+  print("  header:", d.header.name:GetText(), "/", d.header.sub:GetText())
+  print("  -- recipe page")
+  sheet(d.recipePage.sheet.lines)
+  local hasCharge = false
+  for _, l in ipairs(d.recipePage.sheet.lines) do if l == "## Price to charge" then hasCharge = true end end
+  check(hasCharge, "recipe page shows the price to charge")
+  -- The right-click menu sends the reagents to a shopping list.
+  local entries = {}
+  ev2.rowMenu(first.item, function(e) entries[#entries + 1] = e end)
+  for _, e in ipairs(entries) do if e.text == "Reagents to a shopping list" then e.func() end end
+  local sl = AUC.lists["Price History: " .. first.item.title]
+  local nReag = 0
+  for _ in pairs(first.item.recipe.reagents) do nReag = nReag + 1 end
+  check(sl and #sl == nReag, "reagents sent to a shopping list (" .. (sl and #sl or 0) .. " of " .. nReag .. ")")
+  -- The fee setting changes the price to charge.
+  local feeDef
+  for _, def in ipairs(UI.settings) do if def.label == "Enchanting fee" then feeDef = def end end
+  feeDef.set(0.2)
+  local e20 = K.Estimate(first.item.recipe)
+  check(e20.fee == 0.2 and e20.charge == K.Nice(e20.cost * 1.2), "a 20% fee raises the price to charge (" .. g(e20.charge) .. ")")
+  feeDef.set(0.1)
+  ev2.filters[2].pick("all"); ev2.filters[3].pick("slot")
+  -- The item that teaches a recipe comes from taught, not the recipe number.
+  for _, rc in ipairs(ns.Extra.Recipes()) do
+    if rc.name == "Enchant 2H Weapon - Lesser Intellect" then
+      check(UI.TaughtBy(rc) == "Formula: Enchant 2H Weapon - Lesser Intellect", "learned from the formula (" .. tostring(UI.TaughtBy(rc)) .. ")")
+    end
+  end
+  UI.Select("13463")
+  check(UI.state.recipe == nil and d.header.watch:IsShown() and d.tabs:IsShown(), "picking an item leaves the recipe page")
+else
+  check(#UI.list.items == 0 and UI.listPane.empty:GetText():find("DataExtra.lua", 1, true) ~= nil, "no enchants without DataExtra.lua, and the list says why")
+end
+
+print("== Crafting view: craft or buy")
+SlashCmdList.PRICEHISTORY("craft")
+local cv = UI.viewById.craft
+cv.filters[1].pick("craft"); UI.RefreshList(); RunTimers(); UI.RefreshList()
+check(not cv.filters[4].shown() and cv.filters[5].shown == nil, "the profit filter hides outside Profitable; liquidity stays")
+print("  cheaper to craft:", UI.listPane.status:GetText())
+rows(4)
+local allSave, ordered, liquid, prev = true, true, true, math.huge
+for _, it in ipairs(UI.list.items) do
+  local e = it.data
+  if e.save < 0 then allSave = false end
+  if e.save > prev + 1e-9 then ordered = false end
+  if (e.liq or 0) < ns.GetDB().opts.minLiq or e.odd then liquid = false end
+  prev = e.save
+end
+check(allSave and ordered and liquid, "every row is cheaper to craft, sells and has no one-off price; most gold saved first")
+if EXTRA then
+  check(#UI.list.items > 0, "some items are cheaper to craft")
+  UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
+  print("  row 1 tooltip:")
+  tip()
+end
+cv.filters[1].pick("buy"); UI.RefreshList()
+print("  cheaper to buy:", UI.listPane.status:GetText())
+rows(3)
+local allBuy = true
+for _, it in ipairs(UI.list.items) do if it.data.save >= 0 then allBuy = false end end
+check(allBuy, "every row is cheaper to buy")
+cv.filters[1].pick("profit"); UI.RefreshList()
+check(cv.filters[4].shown(), "profit filter back in Profitable")
 
 print("== Item page tabs for Arcanite Bar")
 UI.Select("12360")
@@ -730,6 +889,11 @@ local function craftSheet()
 end
 print("  -- Crafting tab")
 craftSheet()
+if EXTRA then
+  local heads = {}
+  for _, l in ipairs(d.pages.craft.sheet.lines) do if l:find("^## ") then heads[#heads + 1] = l end end
+  check(heads[1] == "## Craft or buy", "Crafting tab opens with craft or buy (" .. tostring(heads[1]) .. ")")
+end
 print("  -- Crafting tab, Dreamfoil (a reagent)")
 UI.Select("13463")
 craftSheet()

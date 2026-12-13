@@ -78,6 +78,10 @@ function UI.SetOpt(k, v) local db = ns.GetDB(); if db then db.opts[k] = v end en
 --   tip(tt, item)                 extra tooltip lines for a row
 --   empty                         text, or function returning text, when there are no items
 --   rowMenu(item, add)            extra right-click menu entries
+-- An item without a key is a recipe row (an enchant makes no item): it carries
+-- nameText, iconTex, title (tooltip heading), recipe (opened on the recipe page) and link() (shift-click).
+-- Filter defs: label, width, tip, choices() or kind = "toggle", pick(v) / get() set(v),
+-- invalidates (clears the market pass), shown() (hide the control), relayout (re-run shown()).
 UI.views, UI.viewById = {}, {}
 function UI.RegisterView(def)
   def.order = def.order or 100

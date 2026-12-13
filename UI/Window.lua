@@ -225,6 +225,17 @@ local function RowMenu(row)
   local it = row.item
   if not it then return end
   local key, DB = it.key, ns.GetDB()
+  local v = UI.CurrentView()
+  if not key then -- a recipe row (an enchant): no item to watch, link or search
+    if not it.recipe then return end
+    local entries = {
+      { text = it.title or "?", title = true },
+      { text = "Open", func = function() UI.SelectRecipe(it.recipe) end },
+    }
+    if v and v.rowMenu and UI.state.query == "" then v.rowMenu(it, function(e) entries[#entries + 1] = e end) end
+    UI.OpenMenu(row, entries, "cursor")
+    return
+  end
   local entries = {
     { text = ns.NameOf(key), title = true },
     { text = "Open", func = function() UI.Select(key) end },
@@ -232,7 +243,6 @@ local function RowMenu(row)
     { text = "Link in chat", disabled = not ns.LinkOf(key), func = function() UI.InsertLink(ns.LinkOf(key)) end },
     { text = "Search the auction house", disabled = not UI.AHOpen(), func = function() UI.SearchAH(key) end },
   }
-  local v = UI.CurrentView()
   if v and v.rowMenu and UI.state.query == "" then v.rowMenu(it, function(e) entries[#entries + 1] = e end) end
   UI.OpenMenu(row, entries, "cursor")
 end
@@ -260,18 +270,27 @@ local function MakeRow(l)
   local sep = UI.Solid(r, "BORDER", { 1, 1, 1, 0.035 }); sep:SetHeight(1); sep:SetPoint("BOTTOMLEFT"); sep:SetPoint("BOTTOMRIGHT")
   r:SetScript("OnClick", function(self, button)
     if not self.item then return end
+    local it = self.item
     if button == "RightButton" then RowMenu(self)
-    elseif IsModifiedClick and IsModifiedClick("CHATLINK") and ns.LinkOf(self.item.key) then UI.InsertLink(ns.LinkOf(self.item.key))
-    else UI.Select(self.item.key) end
+    elseif not it.key then -- a recipe row: open its page, or shift-click to link the enchant
+      if IsModifiedClick and IsModifiedClick("CHATLINK") and it.link then UI.InsertLink(it.link())
+      elseif it.recipe then UI.SelectRecipe(it.recipe) end
+    elseif IsModifiedClick and IsModifiedClick("CHATLINK") and ns.LinkOf(it.key) then UI.InsertLink(ns.LinkOf(it.key))
+    else UI.Select(it.key) end
   end)
   r:SetScript("OnEnter", function(self)
     local it = self.item
     if not it then return end
     local v = UI.CurrentView()
-    UI.ItemTip(self, it.key, function(tt)
+    local function extra(tt)
       if v and v.tip and UI.state.query == "" then v.tip(tt, it) end
       tt:AddLine("Right-click for options", 0.5, 0.5, 0.5)
-    end)
+    end
+    if it.key then return UI.ItemTip(self, it.key, extra) end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(it.title or "?", 1, 0.82, 0)
+    extra(GameTooltip)
+    GameTooltip:Show()
   end)
   r:SetScript("OnLeave", UI.HideTip)
   return r
@@ -279,7 +298,7 @@ end
 
 -- Default right-hand values: current price and change vs the 14-day median.
 local function Decorate(it)
-  if it.right then return end
+  if it.right or not it.key then return end
   local s = ns.Series(it.key)
   local sum = ns.Summary(s)
   it.right = sum and ns.Short(sum.last.price) or UI.FAINT .. "no data|r"
@@ -289,14 +308,16 @@ end
 
 local function FillRow(r, it)
   Decorate(it)
-  r.icon:SetTexture(ns.IconOf(it.key))
-  r.name:SetText(UI.ItemName(it.key))
+  -- Rows without an item key (enchants) carry their own icon and name, and select a recipe.
+  r.icon:SetTexture(it.iconTex or ns.IconOf(it.key))
+  r.name:SetText(it.nameText or UI.ItemName(it.key))
   r.sub:SetText(it.sub or "")
   r.right:SetText(it.right or "")
   r.right2:SetText(it.right2 or "")
-  r.sel:SetShown(it.key == UI.state.key)
+  if it.key then r.sel:SetShown(it.key == UI.state.key)
+  else r.sel:SetShown(it.recipe ~= nil and it.recipe == UI.state.recipe) end
   local DB = ns.GetDB()
-  r.watch:SetShown(DB and DB.watch[it.key] and true or false)
+  r.watch:SetShown(it.key and DB and DB.watch[it.key] and true or false)
 end
 
 -- Toolbar of the current view: filter dropdowns and toggles, flowing onto extra rows.
@@ -310,6 +331,7 @@ local function Toolbar(view)
     local function changed()
       if def.invalidates and ns.Market then ns.Market.Invalidate() end
       for _, o in ipairs(tb.controls) do if o.Update then o:Update() end end
+      if def.relayout then UI.LayoutToolbar() end -- other filters' shown() depend on this one
       UI.RefreshList()
     end
     if def.kind == "toggle" then
@@ -488,10 +510,21 @@ end
 function UI.Select(key)
   local DB = ns.GetDB()
   if not (key and DB) then return end
-  UI.state.key = key
+  UI.state.key, UI.state.recipe = key, nil
   for i = #DB.recent, 1, -1 do if DB.recent[i] == key then table.remove(DB.recent, i) end end
   table.insert(DB.recent, 1, key)
   while #DB.recent > 40 do DB.recent[#DB.recent] = nil end
+  if UI.page == "settings" then UI.SetPage(DB.opts.list) return end
+  list:Update()
+  UI.RefreshDetail()
+  UI.RefreshNav()
+end
+
+-- Select a recipe (an enchant, which makes no item) for the recipe page.
+function UI.SelectRecipe(rc)
+  local DB = ns.GetDB()
+  if not (rc and DB) then return end
+  UI.state.key, UI.state.recipe = nil, rc
   if UI.page == "settings" then UI.SetPage(DB.opts.list) return end
   list:Update()
   UI.RefreshDetail()
