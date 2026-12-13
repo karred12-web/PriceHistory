@@ -1,9 +1,9 @@
 # PriceHistory Feed (Windows tray app)
 
-Keeps the addon's `Data.lua` and `DataExtra.lua` current from this PC, without the homeserver. It runs the same engine as the homeserver (`feed/pricefeed.py`): it checks Umbral Market every 5 minutes, and when a new hourly scan is out, it fetches the scan into a local SQLite database and writes both Lua files straight into the addon folder. `/reload` in game to load them.
+Keeps the addon's `Data.lua` and `DataExtra.lua` current from this PC, without the homeserver. It runs the same engine as the homeserver (`feed/pricefeed.py`): it checks Umbral Market every 5 minutes (every minute while a scan is due, see `feed/README.md`), and when a new hourly scan is out, it fetches the scan into a local SQLite database and writes both Lua files straight into the addon folder. `/reload` in game to load them.
 
 ```
-Umbral Market API ◄─(check every 5 min)── PriceHistoryFeed.exe (tray)
+Umbral Market API ◄─(check 1-5 min)────── PriceHistoryFeed.exe (tray)
                                             → prices.db (next to the exe)
                                             → AddOns\PriceHistory\Data.lua + DataExtra.lua
 ```

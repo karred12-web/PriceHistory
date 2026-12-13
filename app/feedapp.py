@@ -1,7 +1,7 @@
 """PriceHistory Feed: a Windows tray app that keeps the addon's price data current.
 
 It does on this PC what the homeserver's pricefeed container did: checks Umbral Market
-every 5 minutes, and when a new hourly scan is out, fetches it into a local SQLite
+every 5 minutes, every minute while a scan is due, and when a new hourly scan is out, fetches it into a local SQLite
 database and writes Data.lua and DataExtra.lua straight into the addon folder. The
 fetching and rendering is feed/pricefeed.py, imported unchanged in behaviour.
 
@@ -34,7 +34,7 @@ APP = "PriceHistory Feed"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "PriceHistoryFeed"
 OLD_TASK = "PriceHistory feed sync"   # the homeserver sync this app replaces
-POLL_SECS = 300                       # same cadence as the homeserver's pricefeed.timer
+RETRY_SECS = 300                      # after a failed check
 UMBRAL_HOME = "https://umbralmarket.com/forever"
 RULESETS = {"A": "PvP", "B": "PvE", "D": "RP", "E": "RP-PvP"}
 FACTIONS = {"alliance": "Alliance", "horde": "Horde", "neutral": "Blackwater"}
@@ -106,7 +106,8 @@ class Settings(dict):
 
 # --- the feed worker -------------------------------------------------------------
 class Feed:
-    """Runs pricefeed in a background thread: a check every POLL_SECS, or on request."""
+    """Runs pricefeed in a background thread: a check when pricefeed.next_check() is due
+    (every 5 min, every minute while a scan is due), or on request."""
 
     def __init__(self, data_dir, settings, notify=None):
         self.data_dir = data_dir
@@ -115,6 +116,7 @@ class Feed:
         self.state = "starting"      # starting | working | ok | error
         self.error = None
         self.last_check = 0
+        self.next_at = 0
         self.status = self._read_status()
         self.full_next = False
         self.lock = threading.Lock()
@@ -181,7 +183,7 @@ class Feed:
                     log.info("Data.lua is missing from the addon folder, fetching everything")
                     full = True
                 self._backup_once()
-                status = pricefeed.run() if full else pricefeed.poll()
+                status = pricefeed.run() if full else pricefeed.poll(now_ok=True)
                 if status:
                     self.status = status
                     if self.settings["notify_updates"]:
@@ -200,6 +202,11 @@ class Feed:
                 return False
             finally:
                 self.last_check = time.time()
+                try:
+                    self.next_at = pricefeed.next_check() if self.state == "ok" else 0
+                except Exception:
+                    self.next_at = 0
+                self.next_at = self.next_at or self.last_check + RETRY_SECS
                 self._changed()
 
     def request(self, full=False):
@@ -210,7 +217,7 @@ class Feed:
         while not self.stopping:
             full, self.full_next = self.full_next, False
             self.check(full)
-            self.wake.wait(POLL_SECS)
+            self.wake.wait(max(5, self.next_at - time.time()))
             self.wake.clear()
 
     def summary(self):
@@ -228,7 +235,7 @@ class Feed:
         elif st.get("next") and st["next"] > time.time():
             lines.append(f"Next scan expected ~{local_time(st['next'])}")
         elif self.last_check:
-            lines.append(f"Next check {local_time(self.last_check + POLL_SECS)}")
+            lines.append(f"Next check {local_time(self.next_at)}")
         return lines
 
 
@@ -447,7 +454,7 @@ class TrayApp:
             lines.append("No prices written yet.")
         if f.last_check:
             lines.append(f"Last check:  {local_time(f.last_check, '%H:%M:%S')}, next "
-                         f"{local_time(f.last_check + POLL_SECS)}")
+                         f"{local_time(f.next_at)}")
         lines.append(f"Addon folder:  {self.settings['addon_dir']}")
         lines.append("New prices load in game on /reload.")
         self.status_text.config(text="\n".join(lines))

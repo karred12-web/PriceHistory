@@ -53,6 +53,12 @@ OTHER_HISTORY_EVERY = 3 * 3600   # daily history of the non-main houses changes 
 RECIPES_EVERY = 86400
 PC_SYNC_SECS = int(os.environ.get("PF_SYNC_SECS", "120"))  # how often Sync-PriceFeed.ps1 checks status.json
 EVERY = 3600                     # Blizzard publishes each house hourly
+# How often poll() really asks /houses. The timer (and the tray app) call it every minute.
+SLOW_POLL = 300    # while no scan is due
+FAST_POLL = 60     # while one is due; Umbral caches /houses for 60 s
+RETRY_POLL = 120   # a scan is announced but some answers still serve the older one
+DUE_EARLY = 900    # fast checks start this long before the next scan is expected
+DUE_LATE = 1800    # and stop when it is this late (Umbral or Blizzard outage)
 
 # PriceHistory/Auctionator count days from local midnight 2020-01-01. Umbral days
 # start 00:00 UTC; for European time zones both land on the same day number.
@@ -137,11 +143,15 @@ def meta_set(con, k, v):
 
 # --- fetching ----------------------------------------------------------------
 def house_set():
-    """{faction: house id}, set label, Blizzard publish time of the latest scan (~1 kB call)."""
+    """{faction: house id}, set label, the hour of the latest scan, and when Umbral stored
+    the main house's latest scan (~1 kB call). Blizzard's publish minute drifts, so the
+    stored time says when the next scan is likely: about an hour later."""
     houses = get_json(f"/houses?region={REGION}")
     for s in houses["sets"]:
         if s["set"] == SET:
-            return {f: s["houses"][f] for f in FACTIONS}, s["label"], int(s.get("updated") or 0)
+            updated = int(s.get("updated") or 0)
+            stored = int((s.get("scanned") or {}).get(FACTION) or 0)
+            return {f: s["houses"][f] for f in FACTIONS}, s["label"], updated, stored
     raise FeedError(f"set {SET} not found in region {REGION}")
 
 
@@ -233,9 +243,11 @@ def hhmm(ts):
     return time.strftime("%H:%M", time.gmtime(ts)) if ts else "--:--"
 
 
-def fetch(hs=None, force_all=False):
-    """Fetch what is due. Returns the oldest scan time among the data the main view needs."""
-    houses, label, _ = hs or house_set()
+def fetch(hs=None, force_all=False, want=0):
+    """Fetch what is due. Returns the oldest scan time among the data the main view needs.
+    With want (a scan hour), skip the answers already stored at that scan: a retry while
+    Umbral's cache still serves the older scan downloads only what is still behind."""
+    houses, label = (hs or house_set())[:2]
     con = db()
     main = houses[FACTION]
     with con:
@@ -245,7 +257,11 @@ def fetch(hs=None, force_all=False):
         meta_set(con, "houses", json.dumps(houses))
     got = []
     for f, h in houses.items():
-        got.append(fetch_items(con, h, f, h == main))
+        have = int(meta_get(con, f"items_ts:{h}", 0))
+        got.append(have if want and have >= want else fetch_items(con, h, f, h == main))
+        if want and h == main and int(meta_get(con, f"hist_ts:{h}", 0)) >= want:
+            got.append(int(meta_get(con, f"hist_ts:{h}", 0)))
+            continue
         due = force_all or h == main or \
             time.time() - int(meta_get(con, f"hist_at:{h}", 0)) >= OTHER_HISTORY_EVERY
         if due:
@@ -259,28 +275,53 @@ def fetch(hs=None, force_all=False):
     return min(got)
 
 
-def poll():
+def poll(now_ok=False):
     """Fetch and render only when Umbral has a scan newer than the one we last rendered.
     Umbral caches its answers for 5-15 min, so if it still serves the older scan we keep
     the marker below the announced scan and the next poll tries again.
+    Call it every minute: it asks /houses only once next_check() is due (now_ok: ask anyway).
     Returns render()'s status when new files were written, else None."""
+    now = int(time.time())
+    if now < next_check() and not now_ok:
+        return None
     con = db()
     seen = int(meta_get(con, "rendered_scan", 0))
     con.close()
     hs = house_set()
-    if hs[2] <= seen:
-        return None
-    got = fetch(hs)
-    if got < hs[2]:
-        log(f"new scan {hhmm(hs[2])} announced, some answers still at {hhmm(got)}; retrying next poll")
-        if got <= seen:
-            return None
-    status = render()
+    status, behind = None, False
+    if hs[2] > seen:
+        got = fetch(hs, want=hs[2])
+        behind = got < hs[2]
+        if behind:
+            log(f"new scan {hhmm(hs[2])} announced, some answers still at {hhmm(got)}; retrying in {RETRY_POLL // 60} min")
+        if got > seen:
+            status = render()
+            seen = got
     con = db()
     with con:
-        meta_set(con, "rendered_scan", got)
+        meta_set(con, "rendered_scan", seen)
+        meta_set(con, "next_check", now + poll_wait(now, hs[3] or hs[2], behind))
     con.close()
     return status
+
+
+def poll_wait(now, stored, behind):
+    """Seconds until poll() should ask /houses again. stored: when Umbral stored the latest
+    scan; the next one is expected about EVERY later, give or take Blizzard's drift."""
+    if behind:
+        return RETRY_POLL
+    fast_from = stored + EVERY - DUE_EARLY
+    if now < fast_from:
+        return max(FAST_POLL, min(SLOW_POLL, fast_from - now))
+    return FAST_POLL if now < stored + EVERY + DUE_LATE else SLOW_POLL
+
+
+def next_check():
+    """When poll() next asks /houses (unix seconds; 0 = now)."""
+    con = db()
+    t = int(meta_get(con, "next_check", 0))
+    con.close()
+    return t
 
 
 def run():
@@ -370,8 +411,8 @@ def render():
 
     ts = int(time.time())
     scanned = int(meta_get(con, f"hist_ts:{main}", 0)) or int(meta_get(con, "source_ts", 0))
-    # Data reaches the PC some time after Blizzard publishes (Umbral's own scan, its cache,
-    # our 5-min poll, the PC's 2-min sync). That delay was ts - scanned this time, so assume
+    # Data reaches the PC some time after the scan hour (Blizzard's drifting publish minute,
+    # Umbral's own 5-min check, our poll, the PC's 2-min sync). That delay was ts - scanned this time, so assume
     # the next scan arrives the same amount after the next publish.
     delay = min(max(ts - scanned, 0), EVERY) if scanned else 0
     nxt = scanned + EVERY + delay + PC_SYNC_SECS if scanned else 0

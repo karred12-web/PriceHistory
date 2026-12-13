@@ -1,11 +1,11 @@
 [Unit]
-Description=Check Umbral Market for new WoW Forever prices every 5 minutes
+Description=Run the WoW Forever price check every minute (it asks Umbral every 5 min, every minute while a scan is due)
 
 [Timer]
 OnBootSec=1min
-OnUnitInactiveSec=5min
-RandomizedDelaySec=20s
-AccuracySec=10s
+OnUnitInactiveSec=1min
+RandomizedDelaySec=5s
+AccuracySec=5s
 
 [Install]
 WantedBy=timers.target

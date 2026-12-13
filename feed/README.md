@@ -5,7 +5,7 @@ Fetches WoW: Forever auction prices from Umbral Market on the homeserver, then c
 The same engine also runs on the PC alone, as the tray app in `app/` (see `app/README.md`). Run only one of the two.
 
 ```
-Umbral Market API ◄─(poll every 5 min)── CT 103 "pricefeed" (192.168.1.13)
+Umbral Market API ◄─(poll 1-5 min)──── CT 103 "pricefeed" (192.168.1.13)
   /houses  (~1 kB: newest scan time)  pricefeed.py poll: only when a new scan is published →
   /items   x3 (latest scan, hourly)   fetch → SQLite (keeps history past Umbral's 90 days)
   /history x3 (Horde hourly, others 3 h), /recipes (daily)
@@ -19,12 +19,12 @@ The feed covers the three auction houses of EU set A (PvP): Alliance 110, Horde 
 
 ## Timing
 
-1. Blizzard publishes each auction house hourly, on the hour (UTC).
-2. Umbral reads it around :37 and caches `/history` for up to 15 min.
-3. `pricefeed.py poll` checks `/houses` every 5 min. When it reports a newer scan, the engine fetches the history and renders. If `/history` still serves the older scan, the next poll tries again.
+1. Blizzard publishes each auction house about once an hour, at a minute that drifts (lately around :33 to :38 UTC). The scan is labelled with the hour it belongs to.
+2. Umbral checks Blizzard every 5 min and stores the scan when it changes. `/houses` gives the scan hour as `updated` and when Umbral stored it as `scanned`. It caches `/houses` for 60 s and `/history` for up to 15 min.
+3. The timer runs `pricefeed.py poll` every minute, and poll asks `/houses` only when it is due: every 5 min, and every minute from 15 min before the next scan is expected (Umbral's `scanned` + 1 h) until it arrives or is 30 min late. When `/houses` reports a newer scan, the engine fetches it and renders. If an answer still serves the older scan, poll fetches only what is behind, 2 min later.
 4. The PC checks `status.json` every 2 min and downloads `Data.lua` only when `rendered` changes.
 
-New prices usually reach the addon folder 40 to 60 min after each hour. WoW only loads them on `/reload` or relog.
+New prices usually reach the addon folder 1 to 4 min after Umbral stores them, about 35 to 45 min after the scan hour. WoW only loads them on `/reload` or relog.
 
 ## Data.lua format
 
@@ -80,4 +80,4 @@ Not included, because they need one request per item (Umbral asks for whole-hous
 
 - Free and keyless, on one condition: show "Data by Umbral Market" with a link to https://umbralmarket.com/forever wherever the prices appear.
 - Don't resell the data or republish it as a feed.
-- The developer docs allow one request per house per hour. The site ToS (section 4) asks for written permission before any "automated bulk access". The feed makes about 290 tiny `/houses` checks a day. For each new hourly scan it downloads 3 `/items` and 1 to 3 `/history`, about 5 MB gzipped, plus 1 `/recipes` a day.
+- The developer docs allow one request per house per hour. The site ToS (section 4) asks for written permission before any "automated bulk access". The feed makes about 600 tiny `/houses` checks a day (about 26 an hour, most of them in the minutes before a scan is due). For each new hourly scan it downloads 3 `/items` and 1 to 3 `/history`, about 5 MB gzipped, plus 1 `/recipes` a day.
