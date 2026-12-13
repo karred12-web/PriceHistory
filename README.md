@@ -23,7 +23,9 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - Send the Flips list or your watchlist to an Auctionator shopping list, with each flip capped at its buy-under price.
 
 **Guild chat**
-- Guild members type `!ph` and an item (a name, an item ID or a shift-clicked link) and Price History answers in guild chat with the price, the usual (14-day median) price and its change, units listed, TSM sales and when the price was scanned, for example `[PH] [Dreamfoil] 68.5s (usual 64s, +7%) · 10700 listed · as of 13 Dec 21:25 (40m ago) · Data by Umbral Market`. If several members run Price History, the asker's own copy answers first and the others stay quiet. Turn it off in Settings or with `/ph guild`.
+- Guild members type `!ph` and an item (a name, an item ID or a shift-clicked link) in guild chat and Price History answers with the price, the usual (14-day median) price and its change, units listed, TSM sales and when the price was scanned, for example `[PH] [Dreamfoil] 68.5s (usual 64s, +7%) · 10700 listed · as of 13 Dec 21:25 (40m ago) · Data by Umbral Market`.
+- Answers go by whisper to the asker (the default) or into guild chat: pick under Settings > Guild chat, or with `/ph guild whisper`, `/ph guild guild` or `/ph guild off`. Your own questions are answered in your chat window (or in guild chat).
+- If several members run Price History, their copies agree over hidden addon messages so only one answers; the asker's own copy goes first.
 
 **Item page** (the right pane)
 - Header with the price, change against the 14-day median, data source and time, a Watch star and a Search AH button at the auction house.
@@ -90,7 +92,7 @@ Only your own faction's auction house shows at first. To see another one (the ot
 | `/ph dock` | Turn docking at the auction house on or off |
 | `/ph ahtab` | Turn the auction house tab on or off (after `/reload`) |
 | `/ph tooltip` | Turn the tooltip lines on or off |
-| `/ph guild` | Turn the `!ph <item>` answers in guild chat on or off |
+| `/ph guild [whisper\|guild\|off]` | Answer `!ph <item>` from guild chat by whisper, in guild chat, or not at all (no argument turns it on or off) |
 | `/ph minimap` | Show or hide the minimap button |
 | `/ph reset` | Reset the window's position, size and scale |
 | `/ph sync` | Archive Auctionator's data now (it also runs at login and when the auction house closes) |
