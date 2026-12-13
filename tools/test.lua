@@ -1,6 +1,10 @@
 -- Headless test of the PriceHistory addon under Lua 5.1 with a mocked WoW API.
--- Usage: lua5.1 test.lua <addon dir> <Data.lua>
+-- Usage: lua5.1 test.lua <addon dir> <Data.lua> [DataExtra.lua]
 local ADDON_DIR, DATA, EXTRA = arg[1], arg[2], arg[3]
+
+-- Errors the addon reports through geterrorhandler (event listeners, list fetches, sheets).
+local ERRORS = 0
+geterrorhandler = function() return function(e) ERRORS = ERRORS + 1; print("ERROR: " .. tostring(e)) end end
 
 -- Generic widget: unknown methods are no-ops; a few keep state.
 local Obj = {}
@@ -10,38 +14,59 @@ Obj.__index = function(t, k)
   if v ~= nil then return v end
   if type(k) == "string" and k:match("^%u") then return function() end end -- widget methods only
 end
-function Obj:CreateTexture() return New() end
-function Obj:CreateFontString() return New() end
+function Obj:CreateTexture() return New(self) end
+function Obj:CreateFontString() return New(self) end
+function Obj:CreateLine() return New(self) end
 function Obj:SetScript(n, fn) self.scripts[n] = fn end
-function Obj:HookScript(n, fn) self.scripts[n] = fn end
+function Obj:HookScript(n, fn)
+  local old = self.scripts[n]
+  self.scripts[n] = old and function(...) old(...); fn(...) end or fn
+end
 function Obj:GetScript(n) return self.scripts[n] end
-function Obj:SetText(t) self.text_ = t; self.lines = { t } end
+function Obj:SetText(t)
+  self.text_ = t; self.lines = { t }
+  if self.isEdit and self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
+end
 function Obj:GetText() return self.text_ or "" end
 function Obj:Show() local was = self.shown; self.shown = true; if not was and self.scripts.OnShow then self.scripts.OnShow(self) end end
-function Obj:Hide() self.shown = false end
+function Obj:Hide() local was = self.shown; self.shown = false; if was and self.scripts.OnHide then self.scripts.OnHide(self) end end
 function Obj:IsShown() return self.shown end
-function Obj:SetShown(v) self.shown = v and true or false end
+function Obj:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+function Obj:SetShown(v) if v then self:Show() else self:Hide() end end
+function Obj:SetParent(p) self.parent = p end
+function Obj:GetParent() return self.parent end
 function Obj:GetChecked() return self.checked end
 function Obj:SetChecked(v) self.checked = v end
 function Obj:HasFocus() return false end
 function Obj:IsMouseOver() return self.mouse or false end
 function Obj:GetLeft() return 0 end
+function Obj:GetTop() return 0 end
+function Obj:GetCenter() return 0, 0 end
 function Obj:GetEffectiveScale() return 1 end
+function Obj:GetFrameLevel() return self.level or 1 end
+function Obj:SetFrameLevel(l) self.level = l end
 function Obj:GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
+function Obj:SetSize(w, h) self.w, self.h = w, h end
+function Obj:SetWidth(w) self.w = w end
+function Obj:SetHeight(h) self.h = h end
+function Obj:GetWidth() return self.w end
+function Obj:GetHeight() return self.h end
 function Obj:GetItem() return nil, self.link end
 function Obj:SetOwner() self.lines = {} end
 function Obj:AddLine(t) self.lines[#self.lines + 1] = t or "" end
 function Obj:AddDoubleLine(a, b) self.lines[#self.lines + 1] = (a or "") .. "  ||  " .. (b or "") end
-New = function() return setmetatable({ scripts = {}, lines = {}, shown = true }, Obj) end
+New = function(parent) return setmetatable({ scripts = {}, lines = {}, shown = true, parent = parent }, Obj) end
 
 local frames = {}
-CreateFrame = function(_, name)
-  local fr = New()
+CreateFrame = function(kind, name, parent)
+  local fr = New(parent)
+  fr.kind = kind
+  fr.isEdit = kind == "EditBox"
   frames[#frames + 1] = fr
   if name then _G[name] = fr end
   return fr
 end
-UIParent, GameTooltip, ItemRefTooltip = New(), New(), New()
+UIParent, GameTooltip, ItemRefTooltip, Minimap = New(), New(), New(), New()
 GameTooltip.shown = false
 UISpecialFrames, SlashCmdList = {}, {}
 tinsert = table.insert
@@ -53,8 +78,9 @@ time, date = os.time, os.date
 GetCursorPosition = function() return CURSOR_X or 0, 0 end
 GetRealmName = function() return "Test" end
 UnitFactionGroup = function() return "Horde" end
+UnitClass = function() return "Priest", "PRIEST" end
+RAID_CLASS_COLORS = { PRIEST = { colorStr = "ffffffff" }, WARRIOR = { colorStr = "ffc69b6d" } }
 InCombatLockdown = function() return false end
-BackdropTemplateMixin = {}
 Enum = { TooltipDataType = { Item = 0 } }
 local tooltipCB
 TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) tooltipCB = fn end }
@@ -87,9 +113,22 @@ ITEM_QUALITY_COLORS = {}
 GetProfessions = function() return 1, 2 end
 GetProfessionInfo = function(i) if i == 1 then return "Alchemy", nil, 300 else return "Herbalism", nil, 300 end end
 
--- Mock Auctionator for Dreamfoil only: a one-off cheap listing in some scans on day 2534
--- (l far below h) and a whole odd day on 2530 (all scans cheap).
+-- Bags: Dreamfoil x20 and x15, Arcanite Bar x3, a soulbound item, Major Mana Potion x5.
+local BAG = { { 13463, 20 }, { 12360, 3 }, { 6948, 1, true }, { 13444, 5 }, { 13463, 15 } }
+C_Container = {
+  GetContainerNumSlots = function(bag) return bag == 0 and #BAG or 0 end,
+  GetContainerItemInfo = function(bag, slot)
+    local b = BAG[slot]
+    if bag ~= 0 or not b then return nil end
+    return { itemID = b[1], stackCount = b[2], isBound = b[3] or false }
+  end,
+}
+
+-- Mock Auctionator: the price database holds Dreamfoil only, with a one-off cheap listing in some
+-- scans on day 2534 (l far below h) and a whole odd day on 2530 (all scans cheap). Tabs and the
+-- public API record what Price History asks of them.
 local function days(t) local o = {} for k, v in pairs(t) do o[tostring(k)] = v end return o end
+local AUC = { tabs = {}, searches = {}, lists = {} }
 Auctionator = {
   State = { CurrentRealm = "EU PvP Horde" },
   SavedState = { TimeOfLastGetAllScan = os.time() - 1800 },
@@ -99,6 +138,12 @@ Auctionator = {
     a = days({ [2533] = 6100, [2534] = 13800, [2535] = 13600, [2536] = 19800, [2537] = 10700 }),
     m = 6800,
   } } },
+  Tabs = { State = { knownTabs = {} }, Register = function(d) table.insert(AUC.tabs, d) end },
+  API = { v1 = {
+    MultiSearchExact = function(_, terms) AUC.searches[#AUC.searches + 1] = terms[1] end,
+    ConvertToSearchString = function(_, t) return '"' .. t.searchString .. '"' .. (t.maxPrice and (";;;;;;;;" .. t.maxPrice / 10000) or "") end,
+    CreateShoppingList = function(_, name, terms) AUC.lists[name] = terms end,
+  } },
 }
 
 local ns = {}
@@ -111,13 +156,16 @@ load(DATA)
 for id, name in pairs(PriceHistory_Data.names) do NAMES[id] = name end
 if EXTRA then load(EXTRA); for id, name in pairs(PriceHistory_Extra.names or {}) do NAMES[id] = NAMES[id] or name end end
 print(string.format("data files loaded in %.2fs, Lua memory %.0f MB", os.clock() - t0, collectgarbage("count") / 1024))
-load(ADDON_DIR .. "/Utility.lua")
-load(ADDON_DIR .. "/PriceHistory.lua")
-load(ADDON_DIR .. "/Extra.lua")
-load(ADDON_DIR .. "/Market.lua")
+-- Load in .toc order.
+for line in io.lines(ADDON_DIR .. "/PriceHistory.toc") do
+  if not line:match("^##") and line:match("%.lua$") and not line:match("^Data") then
+    load(ADDON_DIR .. "/" .. line:gsub("\\", "/"))
+  end
+end
+local UI = ns.UI
 
 local ev
-for _, fr in ipairs(frames) do if fr.scripts.OnEvent then ev = fr end end
+for _, fr in ipairs(frames) do if fr.scripts.OnEvent and not ev then ev = fr end end
 ev.scripts.OnEvent(ev, "ADDON_LOADED", "PriceHistory")
 ev.scripts.OnEvent(ev, "PLAYER_LOGIN")
 RunTimers()
@@ -131,6 +179,15 @@ local function dump(s, from)
     end
   end
 end
+local function tip() for _, l in ipairs(GameTooltip.lines) do print("    " .. l) end end
+local function rows(n)
+  for i = 1, n do
+    local r = UI.list.rows[i]
+    if r and r.shown and r.item then print(string.format("    %-40s %-22s | %s  %s", r.name:GetText(), r.sub:GetText(), r.right:GetText(), r.right2:GetText())) end
+  end
+end
+local function sheet(lines) for _, l in ipairs(lines) do print("    " .. l) end end
+local function check(ok, what) print("  " .. (ok and "pass" or "FAIL") .. ": " .. what); if not ok then ERRORS = ERRORS + 1 end end
 
 print("== Dreamfoil, external (Umbral) source")
 local s = ns.Series("13463")
@@ -146,53 +203,250 @@ sum = ns.Summary(s)
 print("  latest", g(sum.last.price), "median", g(sum.med), ns.Stamp(sum.last))
 SlashCmdList.PRICEHISTORY("source external")
 
-print("== Window for Dreamfoil")
+print("== Window: item page for Dreamfoil")
 SlashCmdList.PRICEHISTORY("13463")
-local f = PriceHistoryFrame
-print("  sub:", f.sub:GetText())
-for i = 1, 3 do print("  insight " .. i .. ":", f.ins[i]:GetText()) end
-local st = {}
-for i = 1, 5 do st[i] = f.stats[i]:GetText() end
-print("  stats:", table.concat(st, " | "))
-print("  source button:", f.srcBtn.text:GetText(), " reload button:", f.reload.text:GetText())
+local win, d = PriceHistoryFrame, UI.detailPane
+check(win:IsShown() and UI.host == "window", "standalone window shown")
+print("  header:", d.header.name:GetText(), "/", d.header.sub:GetText())
+local ov = d.pages.overview
+print("  stats:", ov.statText)
+print("  advice 1:", ov.advice.line1:GetText())
+print("  advice 2:", ov.advice.line2:GetText())
+local spec = ov.chart.spec
+print(string.format("  chart: %d points, range %d-%d, style %s, volume %s, overlays %d (%s), legend main %s",
+  #spec.points, spec.from, spec.to, spec.style, tostring(ov.chart.view and ov.chart.view.hasVol), #(spec.overlays or {}),
+  (function() local t = {} for _, o in ipairs(spec.overlays or {}) do t[#t + 1] = o.label .. " " .. #o.points end return table.concat(t, ", ") end)(),
+  tostring(spec.mainLabel)))
+print("  header source:", UI.header.source.value, " status:", UI.header.status.text:GetText())
 
-print("== Graph hover on 9 Dec")
-local v = f.g.view
-f.g.mouse = true
+print("== Chart hover on 9 Dec")
+local v = ov.chart.view
+ov.chart.hit.mouse = true
 CURSOR_X = (2534 - v.from) * v.bw + v.bw / 2
-f.g.scripts.OnUpdate(f.g)
-for _, l in ipairs(GameTooltip.lines) do print("  " .. l) end
+ov.chart.hit.scripts.OnUpdate(ov.chart.hit)
+tip()
+ov.chart.hit.mouse = false
+
+print("== Chart range and options")
+for _, b in ipairs(ov.ranges.buttons) do if b.value == "7D" then b.scripts.OnClick(b) end end
+print("  7D:", #ov.chart.spec.points, "points, view", ov.chart.view.n, "days, stats", ov.statText)
+ov.style.scripts.OnClick(ov.style)
+print("  style now", ov.chart.spec.style, " button", ov.style.text:GetText())
+ov.style.scripts.OnClick(ov.style)
+for _, b in ipairs(ov.ranges.buttons) do if b.value == "48H" then b.scripts.OnClick(b) end end
+print("  48H:", ov.chart.spec.message or (#ov.chart.spec.points .. " hourly points, labels " .. ov.chart.spec.labelX(ov.chart.spec.from) .. " to " .. ov.chart.spec.labelX(ov.chart.spec.to)))
+for _, b in ipairs(ov.ranges.buttons) do if b.value == "30D" then b.scripts.OnClick(b) end end
 
 print("== Item tooltip")
 GameTooltip.lines = {}
 tooltipCB(GameTooltip, { id = 13463 })
-for _, l in ipairs(GameTooltip.lines) do print("  " .. l) end
+tip()
 
-print("== Flips tab")
+print("== Flips view")
 SlashCmdList.PRICEHISTORY("flips")
+print("  while analysing:", UI.listPane.empty:GetText())
 RunTimers()
-SlashCmdList.PRICEHISTORY("flips")
 local ideas = ns.Market.Ideas()
-print("  flip ideas:", #ideas)
+print("  flip ideas:", #ideas, " status:", UI.listPane.status:GetText(), " badge:", UI.viewById.flips.badge())
 for i = 1, math.min(8, #ideas) do
   local r = ideas[i]
   print(string.format("  %-32s buy<=%-9s sell %-9s +%-8s liq %s %s", NAMES[r.id] or r.key, g(r.buyUnder), g(r.sell), g(r.profit), ns.Market.LIQ_LABEL[r.liq], r.thinNote and "(thin)" or ""))
 end
-print("  first row:", f.rows[1].name:GetText(), f.rows[1].right:GetText())
+print("  rows:")
+rows(5)
+UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
+print("  row 1 tooltip:")
+tip()
+local tb = UI.viewById.flips.filters[1]
+tb.pick("arb"); UI.RefreshList()
+print("  cross-house only:", UI.listPane.status:GetText())
+rows(3)
+tb.pick("vendor"); UI.RefreshList()
+print("  vendor only:", UI.listPane.status:GetText())
+tb.pick("all"); UI.RefreshList()
+UI.viewById.flips.actions[1].run(UI.list.items)
+local fl = AUC.lists["Price History flips"]
+print("  shopping list:", fl and (#fl .. " terms, first " .. fl[1]) or "none")
 
-print("== Latest tab")
-for _, mode in ipairs({ "moves", "value", "supply" }) do
+print("== Market view")
+for _, mode in ipairs({ "moves", "up", "down", "value", "supply" }) do
   local list, total = ns.Market.Snapshot(mode)
   local out = {}
-  for i = 1, math.min(4, #list) do
+  for i = 1, math.min(3, #list) do
     local r = list[i]
     out[#out + 1] = (NAMES[r.id] or r.key) .. " " .. g(r.price) .. (r.move and string.format(" %+.0f%%", r.move * 100) or "") .. (mode == "supply" and (" x" .. r.qtyNow) or "")
   end
   print("  " .. mode .. " (" .. #list .. " of " .. total .. "): " .. table.concat(out, "; "))
 end
-SlashCmdList.PRICEHISTORY("latest")
-print("  snapshot label:", f.snapText:GetText())
-print("  first row:", f.rows[1].name:GetText(), f.rows[1].right:GetText())
+SlashCmdList.PRICEHISTORY("market")
+print("  status:", UI.listPane.status:GetText())
+rows(3)
+
+print("== Crafting view")
+local all, mine = ns.Market.Crafts(false), ns.Market.Crafts(true)
+print("  profitable crafts: all " .. #all .. ", mine (Alchemy/Herbalism 300) " .. #mine)
+for i = 1, math.min(5, #mine) do
+  local c = mine[i]
+  print(string.format("  %-30s %-12s cost %-8s sells %-8s +%-8s liq %s%s", c.recipe.name, c.prof, g(c.cost), g(c.value * c.qty), g(c.profit), ns.Market.LIQ_LABEL[c.liq], c.est and " (vendor est)" or ""))
+end
+SlashCmdList.PRICEHISTORY("craft")
+print("  status:", UI.listPane.status:GetText())
+rows(3)
+UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
+print("  row 1 tooltip:")
+tip()
+UI.viewById.craft.filters[2].pick("alchemy"); UI.RefreshList()
+print("  alchemy only:", UI.listPane.status:GetText())
+UI.viewById.craft.filters[2].pick("all"); UI.RefreshList()
+
+print("== Item page tabs for Arcanite Bar")
+UI.Select("12360")
+print("  advice 1:", ov.advice.line1:GetText())
+print("  advice 2:", ov.advice.line2:GetText())
+for _, t in ipairs(d.tabs.tabs) do if t.id == "market" then t.scripts.OnClick(t) end end
+print("  -- Market tab")
+sheet(d.pages.market.sheet.lines)
+for _, t in ipairs(d.tabs.tabs) do if t.id == "craft" then t.scripts.OnClick(t) end end
+print("  -- Crafting tab")
+sheet(d.pages.craft.sheet.lines)
+print("  -- Crafting tab, Dreamfoil (a reagent)")
+UI.Select("13463")
+sheet(d.pages.craft.sheet.lines)
+for _, t in ipairs(d.tabs.tabs) do if t.id == "overview" then t.scripts.OnClick(t) end end
+
+print("== Search")
+UI.listPane.search:SetText("dreamf")
+print("  status:", UI.listPane.status:GetText())
+rows(2)
+UI.listPane.search:SetText("")
+
+print("== Raid view")
+SlashCmdList.PRICEHISTORY("raid")
+local rv = UI.viewById.raid
+check(UI.page == "raid", "/ph raid opens the Raid view")
+check(UI.RaidSpec().class == "PRIEST", "kit starts on the player's class (" .. UI.RaidSpec().name .. ")")
+print("  status:", UI.listPane.status:GetText())
+rows(12)
+UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
+print("  row 1 tooltip:")
+tip()
+-- Every spec, raid and depth builds; print the totals and what has no price.
+local nospec, bad = {}, 0
+for _, sp in ipairs(ns.Raid.SPECS) do
+  local parts = {}
+  for _, r in ipairs(ns.Raid.RAIDS) do
+    for _, dp in ipairs({ "ess", "full" }) do
+      local lines, total, missing = ns.Raid.Kit(sp.id, r.id, dp)
+      local flasks = 0
+      for _, l in ipairs(lines) do
+        if l.entry.cat == "Flask" then flasks = flasks + 1 end
+        if not l.total then nospec[ns.NameOf(tostring(l.id))] = true end
+        if l.n < 1 then bad = bad + 1 end
+      end
+      if flasks ~= 1 then bad = bad + 1; print("  FLASKS " .. flasks .. ": " .. sp.id .. " " .. r.id .. " " .. dp) end
+      parts[#parts + 1] = string.format("%s/%s %s%s", r.id, dp, g(total), missing > 0 and ("+" .. missing .. "?") or "")
+    end
+  end
+  print(string.format("  %-28s %s", sp.class .. " " .. sp.name, table.concat(parts, "  ")))
+end
+check(bad == 0, "every kit has exactly one flask and positive counts")
+local np = {}
+for n in pairs(nospec) do np[#np + 1] = n end
+table.sort(np)
+print("  no price in any kit:", #np > 0 and table.concat(np, ", ") or "none")
+-- Warrior, Fury, Hyjal, full kit: two weapons, natural flask, protection potions.
+rv.filters[1].pick("WARRIOR"); rv.filters[3].pick("hyjal"); rv.filters[4].pick("full"); UI.RefreshList()
+check(UI.RaidSpec().id == "arms", "picking a class resets the spec to its first")
+rv.filters[2].pick("fury"); UI.RefreshList()
+print("  Fury, Hyjal Summit, full:", UI.listPane.status:GetText())
+rows(16)
+local fl, ston = {}, nil
+for _, it in ipairs(UI.list.items) do
+  fl[it.key] = it.count
+end
+check(fl["274275"] == 2 and not fl["13510"], "Hyjal uses the natural flask, 2 for 3 hours")
+check(fl["18262"] == 12 and not fl["12404"], "full kit: Elemental Sharpening Stone for both weapons (6 x 2)")
+check(fl["13458"] == 2, "Hyjal adds 2 Greater Nature Protection Potions")
+rv.filters[3].pick("ony"); rv.filters[4].pick("ess"); UI.RefreshList()
+print("  Fury, Onyxia, essentials:", UI.listPane.status:GetText())
+rows(8)
+fl = {}
+for _, it in ipairs(UI.list.items) do fl[it.key] = it.count end
+check(fl["13510"] == 1 and not fl["274275"], "Onyxia swaps to Flask of the Titans")
+check(not fl["13457"], "fire protection for non-tanks is full kit only")
+rv.filters[2].pick("protwarr"); UI.RefreshList()
+fl = {}
+for _, it in ipairs(UI.list.items) do fl[it.key] = it.count end
+check(fl["13457"] == 2, "Onyxia tanks bring 2 Greater Fire Protection Potions")
+rv.actions[1].run(UI.list.items)
+print("  raid kit shopping list:", table.concat(AUC.lists["Price History raid kit"] or {}, ", "))
+rv.filters[1].pick("PRIEST"); rv.filters[3].pick("barrow"); UI.RefreshList()
+
+print("== Bags view")
+SlashCmdList.PRICEHISTORY("bags")
+print("  status:", UI.listPane.status:GetText())
+rows(5)
+
+print("== Watchlist and recent")
+UI.ToggleWatch("13463")
+SlashCmdList.PRICEHISTORY("watch")
+print("  badge:", UI.viewById.watch.badge(), " status:", UI.listPane.status:GetText(), " star on row:", tostring(UI.list.rows[1].watch.shown))
+rows(1)
+UI.viewById.watch.actions[1].run(UI.list.items)
+print("  watchlist shopping list:", table.concat(AUC.lists["Price History watchlist"] or {}, ", "))
+SlashCmdList.PRICEHISTORY("recent")
+print("  recent:", UI.listPane.status:GetText())
+
+print("== Settings page")
+SlashCmdList.PRICEHISTORY("settings")
+check(UI.settingsPane.shown and not UI.listPane.shown, "settings page replaces the lists")
+sheet(UI.settingsPane.lines)
+SlashCmdList.PRICEHISTORY("flips")
+
+print("== Compact layout")
+UI.app:SetWidth(740)
+UI.Layout()
+check(UI.compact == true, "narrow window uses the icon rail")
+UI.app:SetWidth(nil)
+UI.Layout()
+check(UI.compact == false, "wide window shows rail labels")
+
+print("== Auction house: dock")
+check(#AUC.tabs == 1 and AUC.tabs[1].tabFrameName == "PriceHistoryAHTab", "Price History tab registered with Auctionator")
+win:Hide()
+AuctionFrame = CreateFrame("Frame", "AuctionFrame", UIParent)
+local host = CreateFrame("Frame", "PriceHistoryAHTab", AuctionFrame) -- what Auctionator builds from the registration
+host.shown = false
+ev.scripts.OnEvent(ev, "AUCTION_HOUSE_SHOW")
+RunTimers()
+check(UI.docked and win:IsShown() and UI.host == "window", "window docked beside the auction house")
+ns.Fire("AUCTIONATOR_ITEM", "|cffffffff|Hitem:12360::::::::60:::::|h[Arcanite Bar]|h|r")
+check(UI.state.key == "12360", "follows the item picked in Auctionator")
+check(d.header.ah.shown, "Search AH button shown at the auction house")
+d.header.ah.scripts.OnClick(d.header.ah)
+check(AUC.searches[1] == "Arcanite Bar", "Search AH asks Auctionator for an exact search")
+
+print("== Auction house: tab")
+host:Show()
+check(UI.host == "tab" and UI.app.parent == host and not win:IsShown() and not UI.docked, "interface moved into the auction house tab")
+check(not UI.header.close.shown and not UI.header.title.shown, "tab host hides the window title and close button")
+host:Hide()
+check(UI.host == "window" and UI.docked and win:IsShown(), "leaving the tab docks the window again")
+AuctionFrame.shown = false
+ev.scripts.OnEvent(ev, "AUCTION_HOUSE_CLOSED")
+RunTimers()
+check(not UI.docked and not win:IsShown(), "closing the auction house undocks and hides the window")
+
+print("== Random-suffix variant from a link")
+local vlink = "|cff1eff00|Hitem:10057::::::::60::::1:12718|h[" .. (NAMES[10057] or "Item") .. " of the Eagle]|h|r"
+GameTooltip.lines = {}
+GameTooltip.link = vlink
+tooltipCB(GameTooltip, { id = 10057 })
+tip()
+GameTooltip.link = nil
+UI.OpenLink(vlink)
+print("  item page:", d.header.name:GetText(), "/", d.header.sub:GetText())
+print("  advice:", ov.advice.line1:GetText())
 
 print("== Outlier check across all feed items (latest day)")
 local thin, odd, n = 0, 0, 0
@@ -203,13 +457,9 @@ for id in pairs(ns.Data.d) do
 end
 print(string.format("  %d items; latest day thin (few cheap units): %d; odd: %d", n, thin, odd))
 
-print("== Insight panel")
-for _, key in ipairs({ "13463", "13444", "12360" }) do
-  print("  -- " .. (NAMES[tonumber(key)] or key))
-  for _, l in ipairs(ns.Market.Insight(key)) do print("    " .. l) end
-end
-
 print("== Cross-house flips in the idea list")
+ns.Market.Ideas(function() end) -- closing the auction house cleared the last pass
+RunTimers()
 local arbs = 0
 for _, r in ipairs(ns.Market.Ideas()) do
   if r.kind == "arb" then
@@ -222,40 +472,16 @@ for _, r in ipairs(ns.Market.Ideas()) do
 end
 print("  cross-house ideas:", arbs)
 
-print("== Crafts")
-local all, mine = ns.Market.Crafts(false), ns.Market.Crafts(true)
-print("  profitable crafts: all " .. #all .. ", mine (Alchemy/Herbalism 300) " .. #mine)
-for i = 1, math.min(5, #mine) do
-  local c = mine[i]
-  print(string.format("  %-30s %-12s cost %-8s sells %-8s +%-8s liq %s%s", c.recipe.name, c.prof, g(c.cost), g(c.value * c.qty), g(c.profit), ns.Market.LIQ_LABEL[c.liq], c.est and " (vendor est)" or ""))
-end
-SlashCmdList.PRICEHISTORY("craft")
-print("  craft tab first row:", f.rows[1].name:GetText(), f.rows[1].right:GetText(), " filter:", f.filters[1].text:GetText())
-f.rows[1].scripts.OnEnter(f.rows[1])
-for i = math.max(1, #GameTooltip.lines - 9), #GameTooltip.lines do print("    " .. GameTooltip.lines[i]) end
-
-print("== 48H chart for Dreamfoil")
-SlashCmdList.PRICEHISTORY("13463")
-for _, b in ipairs(f.ranges) do if b.label == "48H" then b.scripts.OnClick(b) end end
-print("  graph message:", f.g.msg:IsShown() and f.g.msg:GetText() or "(graph drawn)", " x labels:", f.g.x1:GetText(), f.g.x3:GetText())
-for _, b in ipairs(f.ranges) do if b.label == "30D" then b.scripts.OnClick(b) end end
-
-print("== Random-suffix variant from a link")
-local vlink = "|cff1eff00|Hitem:10057::::::::60::::1:12718|h[" .. (NAMES[10057] or "Item") .. " of the Eagle]|h|r"
-GameTooltip.lines = {}
-GameTooltip.link = vlink
-tooltipCB(GameTooltip, { id = 10057 })
-for _, l in ipairs(GameTooltip.lines) do print("  " .. l) end
-GameTooltip.link = nil
-
-print("== Tooltip with sales and other houses (Dreamfoil)")
-GameTooltip.lines = {}
-tooltipCB(GameTooltip, { id = 13463 })
-for _, l in ipairs(GameTooltip.lines) do print("  " .. l) end
-
 print("== Auctionator mode hides external data")
 SlashCmdList.PRICEHISTORY("source auctionator")
 print("  TSM:", tostring(ns.Extra.TSM(13463)), " other houses:", #ns.Extra.OtherHouses("13463"))
+UI.Open("13463")
+print("  overlays in Auctionator mode:", ov.chart.spec.overlays and #ov.chart.spec.overlays or 0, " source button:", UI.header.source.value)
 SlashCmdList.PRICEHISTORY("source external")
+SlashCmdList.PRICEHISTORY("")
+check(not win:IsShown(), "/ph toggles the window closed")
+check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+collectgarbage("collect")
 print(string.format("Lua memory at end %.0f MB", collectgarbage("count") / 1024))
+if ERRORS > 0 then print(ERRORS .. " error(s)"); os.exit(1) end
 print("OK")

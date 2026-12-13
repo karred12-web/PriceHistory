@@ -55,7 +55,7 @@ RULESETS = {"A": "PvP", "B": "PvE", "D": "RP", "E": "RP-PvP"}
 FACTIONS = {"alliance": "Alliance", "horde": "Horde", "neutral": "Blackwater"}
 REGIONS = {"eu": "Europe", "us": "Americas"}
 ADDON = "PriceHistory"
-ADDON_FILES = ("PriceHistory.toc", "PriceHistory.lua", "Extra.lua", "Market.lua", "Utility.lua", "Bindings.xml")
+FEED_FILES = ("Data.lua", "DataExtra.lua")  # the feed writes these; the addon install never touches them
 FOREVER = "_forever_"                 # WoW: Forever's folder inside the World of Warcraft folder
 DEFAULTS = {
     "addon_dir": "",                  # found on first run (see find_addon_dirs)
@@ -254,24 +254,41 @@ def addon_state(addon_dir):
     return ("current" if _vkey(installed) == _vkey(bundled) else "newer"), installed, bundled
 
 
+def addon_files(src):
+    """The addon's files, relative to its folder: the .toc, Bindings.xml and every file the
+    .toc lists (UI\\*.lua included), minus the feed's Data.lua and DataExtra.lua."""
+    files = [f"{ADDON}.toc", "Bindings.xml"]
+    with open(os.path.join(src, f"{ADDON}.toc"), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                rel = os.path.normpath(line.replace("\\", "/"))
+                if rel not in FEED_FILES and rel not in files:
+                    files.append(rel)
+    return [f for f in files if os.path.isfile(os.path.join(src, f))]
+
+
 def install_addon(addon_dir, data_dir):
     """Copy the bundled addon into addon_dir. Files it replaces go to a backup folder in
     data_dir first. Data.lua and DataExtra.lua (the feed's) are never touched."""
     src = bundled_addon_dir()
     if not os.path.isdir(os.path.dirname(addon_dir)):
         raise pricefeed.FeedError(f"{os.path.dirname(addon_dir)} doesn't exist. Is WoW: Forever installed there?")
+    files = addon_files(src)
     os.makedirs(addon_dir, exist_ok=True)
-    old = [f for f in ADDON_FILES if os.path.isfile(os.path.join(addon_dir, f))]
+    old = [f for f in files if os.path.isfile(os.path.join(addon_dir, f))]
     if old:
         bak = os.path.join(data_dir, "addon-backup-" + time.strftime("%Y%m%d-%H%M%S"))
-        os.makedirs(bak, exist_ok=True)
         for f in old:
+            os.makedirs(os.path.dirname(os.path.join(bak, f)), exist_ok=True)
             shutil.copy2(os.path.join(addon_dir, f), os.path.join(bak, f))
         log.info(f"saved the previous addon files to {bak}")
-    for f in ADDON_FILES:
-        tmp = os.path.join(addon_dir, f".{f}.tmp")
+    for f in files:
+        dst = os.path.join(addon_dir, f)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = os.path.join(os.path.dirname(dst), f".{os.path.basename(f)}.tmp")
         shutil.copyfile(os.path.join(src, f), tmp)
-        os.replace(tmp, os.path.join(addon_dir, f))
+        os.replace(tmp, dst)
     log.info(f"installed the Price History addon {toc_version(src)} in {addon_dir}")
 
 

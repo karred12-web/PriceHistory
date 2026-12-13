@@ -49,9 +49,16 @@ VSVersionInfo(
     VarFileInfo([VarStruct('Translation', [1033, 1200])])])
 "@ | Set-Content -Encoding utf8 $verFile
 
-# The addon files ride along in the bundle's addon\ folder (never Data.lua or DataExtra.lua).
-$addon = @("PriceHistory.toc", "PriceHistory.lua", "Extra.lua", "Market.lua", "Utility.lua", "Bindings.xml") |
-  ForEach-Object { "--add-data"; "$(Join-Path $root $_);addon" }
+# The addon files ride along in the bundle's addon\ folder: the .toc, Bindings.xml and every
+# file the .toc lists, keeping subfolders such as UI\ (never Data.lua or DataExtra.lua).
+$tocFiles = Get-Content (Join-Path $root "PriceHistory.toc") | ForEach-Object { $_.Trim() } |
+  Where-Object { $_ -and -not $_.StartsWith("#") -and $_ -notin @("Data.lua", "DataExtra.lua") }
+$addon = @("PriceHistory.toc", "Bindings.xml") + $tocFiles | ForEach-Object {
+  $src = Join-Path $root $_
+  if (-not (Test-Path $src)) { throw "$_ is in PriceHistory.toc but not in the repository" }
+  $sub = Split-Path $_ -Parent
+  "--add-data"; "$src;$(if ($sub) { "addon\$sub" } else { "addon" })"
+}
 
 & $py -m PyInstaller --noconfirm --clean --onedir --windowed --name PriceHistoryFeed `
   --icon $ico --version-file $verFile --paths (Join-Path $root "feed") --hidden-import pystray._win32 `

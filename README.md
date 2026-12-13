@@ -6,17 +6,30 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 
 ## Features
 
-**Window and graph** (`/ph` or a keybind)
-- Price graph with 48H, 7D, 30D, 90D, 1Y and All ranges, gridlines, a median line and hover details for every day or hour.
-- Stats: lowest, median and highest price, units listed, and the number of days with data.
-- A six-line insight panel per item:
-  - what the item is (category, liquidity and demand outlook)
-  - who uses it
-  - how it sells
-  - its price on the other auction houses
-  - the best recipe that makes it
-  - a verdict
-- Five list tabs: **Watch** (your watchlist), **Recent**, **Flips**, **Craft** and **Latest**. Plus search by name or item ID; shift-click an item into the search box to open it.
+**One interface, three places** (`/ph`, a keybind or the minimap button)
+- A standalone window you can move, resize (from the corner grip) and scale.
+- Docked beside the auction house, at its height, opening and closing with it.
+- A **Price History** tab inside the auction house, next to Auctionator's tabs, with the whole interface in it. Switching to another tab docks the window beside the auction house again.
+- The layout adapts to the space: under 900 pixels wide the navigation shows icons only.
+
+**Lists** (the left pane)
+- **Watchlist**, **Recent** and search (by name or item ID; shift-click an item into the search box to open it).
+- **Flips**, with filters for the kind (repost, cross-house, vendor), minimum value, minimum profit and liquidity.
+- **Crafting**, filtered to your recipes or all, and to one profession.
+- **Raid**: the consumables a spec brings to Barrow Deeps, Hyjal Summit or Onyxia's Lair, as essentials or a full min-max kit, with how many to buy for the raid's length and boss count and what the kit costs today. Opens on your class; send the kit to an Auctionator shopping list. `/ph raid`.
+- **Market**: the newest scan as biggest moves, risers, fallers, most valuable or most listed.
+- **Bags**: what the tradeable items in your bags are worth at market price.
+- Rows show the item, a detail line (buy and repost prices, the recipe's cost, units listed) and the profit or price with its change. Hover for the full breakdown; right-click to watch, link, or search the auction house.
+- Send the Flips list or your watchlist to an Auctionator shopping list, with each flip capped at its buy-under price.
+
+**Item page** (the right pane)
+- Header with the price, change against the 14-day median, data source and time, a Watch star and a Search AH button at the auction house.
+- **Overview:** the chart, a stats strip (now, median, low, high, listed, data points) and an advice bar with the verdict and the auction house prices: post at, buy under, the usual price and what a vendor pays.
+- **Chart:** 48H, 7D, 30D, 90D, 1Y and All ranges; the market price as a line (or bars), cheapest buyouts as ticks, the period median, the other auction houses as coloured lines and units listed as a volume strip. Hover any day or hour for the details.
+- **Market tab:** category, liquidity and demand with the reasons, who uses the item, TSM sales, every auction house's price and listings, and the full flip analysis.
+- **Crafting tab:** the best recipe that makes the item with each reagent's cost, and the recipes that use it.
+
+**Settings page:** data source, tooltips, docking, the auction house tab, following Auctionator's selection, scale, minimap button, chart defaults, and the archive and feed status.
 
 **Prices you can trust**
 - The main price is a robust price: Umbral's market value, the average of the cheapest 15% of units, or your Auctionator low with one-off listings filtered out.
@@ -38,7 +51,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - Prices for random-suffix variants ("of the Eagle"), read exactly from the item link.
 
 **Auction house and feed**
-- The window docks next to the auction house and follows the item you pick in Auctionator's Selling, Buying or Shopping views.
+- The item you pick in Auctionator's Selling, Buying or Shopping views opens in Price History.
 - Item tooltips show the current price with its source and time, for example "Umbral · today 23:00". They also show the 14-day median, sales rate, other houses' prices and a flip hint.
 - The header shows a countdown to the next feed update and a reload button that turns gold when new data is probably waiting.
 - A long-term archive keeps Auctionator's daily prices after Auctionator prunes them. It keeps daily points for 120 days, then one point per week.
@@ -54,7 +67,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 **With the PriceHistory Feed app (Windows):** run `PriceHistoryFeed-Setup-<version>.exe` from the release. The app finds WoW: Forever, installs the addon, and keeps its prices current from then on. Restart the game client fully after the first install. See `app/README.md`.
 
 **By hand:**
-1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Utility.lua` and `Bindings.xml` into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\` (the release's `PriceHistory-<version>.zip` holds them in that folder).
+1. Copy `PriceHistory.toc`, `PriceHistory.lua`, `Extra.lua`, `Market.lua`, `Raid.lua`, `Utility.lua`, `Bindings.xml` and the `UI` folder into `World of Warcraft\_forever_\Interface\AddOns\PriceHistory\` (the release's `PriceHistory-<version>.zip` holds them in that folder).
 2. Optional: a feed writes `Data.lua` and `DataExtra.lua` into the addon folder: the app above, or the homeserver feed in `feed/README.md`.
 3. Restart the game client fully. WoW reads a new `.toc` file list only on a full restart; `/reload` is enough for new data afterwards.
 
@@ -66,20 +79,23 @@ Without a feed, the addon runs on Auctionator scans (and `Data.lua`, if one is t
 | --- | --- |
 | `/ph` | Toggle the window, or open the item under your mouse |
 | `/ph <name, id or link>` | Open an item, or search when several match |
-| `/ph flips`, `/ph craft`, `/ph latest` | Open those tabs |
+| `/ph watch`, `recent`, `flips`, `craft`, `market`, `bags`, `settings` | Open a page |
 | `/ph source [external\|auctionator]` | Switch the data source (no argument toggles) |
 | `/ph reload` | Reload the UI to load new feed data |
-| `/ph dock` | Turn auction house docking on or off |
+| `/ph dock` | Turn docking at the auction house on or off |
+| `/ph ahtab` | Turn the auction house tab on or off (after `/reload`) |
 | `/ph tooltip` | Turn the tooltip lines on or off |
+| `/ph minimap` | Show or hide the minimap button |
+| `/ph reset` | Reset the window's position, size and scale |
 | `/ph sync` | Archive Auctionator's data now (it also runs at login and when the auction house closes) |
 | `/ph help` | List the commands |
 
-Keybind: *Key Bindings → Price History → Toggle window (opens the hovered item)*.
+Keybind: *Key Bindings → Price History → Toggle window (opens the hovered item)*. Minimap button: left-click opens or closes the window, right-click opens settings, drag to move it.
 
-In any list, right-click a row to add or remove it from your watchlist, and shift-click to link the item in chat. The Flips and Craft tabs have filter buttons; click one to cycle through its values:
-- **Value:** ignore items usually worth less than 50s, 1g, 5g, 20g or 100g. On the Craft tab this button becomes **Mine only / All profs**.
+The list filters are dropdowns above each list:
+- **Value:** ignore items usually worth less than 50s, 1g, 5g, 20g or 100g.
 - **Profit:** the minimum profit per flip or craft.
-- **Liquidity:** low+, med+ or high.
+- **Sells:** the liquidity floor, low+, medium+ or high.
 
 ## How prices are worked out
 
@@ -93,6 +109,7 @@ In any list, right-click a row to add or remove it from your watchlist, and shif
 
 - **Fair price:** the median price over the 14 days before the latest one.
 - **Repost price:** the fair price × the demand factor × 0.99. Proceeds are the repost price minus the 5% auction house cut.
+- **Post at** (advice bar): today's price × 0.99, or the fair price × 0.99 when today's price is an outlier. It says "below usual" when today's price is more than 15% under the fair price.
 - **Flip:** proceeds minus the buy price must reach your minimum profit and a 15% return.
 - **Liquidity:** from TSM region sales:
   - High at 30 or more sold per day, Medium at 3 or more, Low at 0.3 or more, otherwise Dead.
@@ -120,9 +137,10 @@ Umbral Market's data is free on two conditions: credit "Data by Umbral Market" w
 
 | Path | What |
 | --- | --- |
-| `PriceHistory.lua` | Data access, robust prices, archive, window, tooltips, docking and slash commands |
+| `PriceHistory.lua` | Data access, robust prices, names and search, archive and game events (no interface) |
 | `Extra.lua` | Reads `DataExtra.lua` |
-| `Market.lua` | Categories, liquidity, demand outlook, flips, cross-house flips, crafting and insight text |
+| `Market.lua` | Categories, liquidity, demand outlook, flips, cross-house flips, crafting and posting advice |
+| `UI/` | The interface: window and hosts, lists, item page, chart, settings, auction house, tooltips, minimap button, commands |
 | `Utility.lua` | Generated pre-BiS and consumable tables; see `tools/` |
 | `Data.lua` | Seed snapshot |
 | `feed/` | The homeserver price feed. See `feed/README.md` |
@@ -136,7 +154,7 @@ See `AGENTS.md` for the change workflow, the headless test, install steps and th
 
 ## Limitations
 
-- The layout has been checked with a mocked WoW API only, not in the real client.
+- The 5.0 interface has been checked with a mocked WoW API only, not in the real client. The auction house tab's placement inside the auction house frame is the most likely to need adjusting.
 - TSM sales are region-wide, not per realm.
 - Umbral's prices are what's listed, not what sold.
 - The demand outlook is a dated estimate. The dates for the spring and summer 2027 content aren't public yet.

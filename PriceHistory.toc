@@ -1,12 +1,25 @@
 ## Interface: 16001
 ## Title: Price History
 ## Notes: Price history, flips, cross-faction prices and crafting margins, built on Auctionator and the Umbral Market feed.
-## Version: 4.0
+## Version: 5.0
 ## SavedVariables: PriceHistoryDB
 ## OptionalDeps: Auctionator
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
 Data.lua
 DataExtra.lua
 Utility.lua
 PriceHistory.lua
 Extra.lua
 Market.lua
+Raid.lua
+UI\Core.lua
+UI\Widgets.lua
+UI\Chart.lua
+UI\Window.lua
+UI\Views.lua
+UI\Detail.lua
+UI\Settings.lua
+UI\AuctionHouse.lua
+UI\Tooltip.lua
+UI\Minimap.lua
+UI\Commands.lua
