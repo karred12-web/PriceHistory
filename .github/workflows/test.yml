@@ -31,4 +31,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Byte-compile the feed, tray app and generator
-        run: python -m py_compile feed/pricefeed.py app/feedapp.py tools/gen_utility.py
+        run: python -m py_compile feed/pricefeed.py app/feedapp.py tools/gen_utility.py tools/test_feed.py
+      - name: Render hostile Umbral answers and load them under Lua 5.1
+        run: |
+          python -m pip install -q lupa
+          python tools/test_feed.py

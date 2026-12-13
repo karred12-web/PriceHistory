@@ -13,7 +13,7 @@ Work happens on GitHub (`karred12-web/PriceHistory`), not only on this PC. Every
 
 1. **Locate.** Find the owning file in *Architecture* below, and read the code you'll touch. Done when you can name every function your change affects.
 2. **Edit.** Follow the *Invariants*. Keep load order and the `ns` sharing intact. Done when the change is complete in every file it touches, including tooltip, list, item page and settings text that describes the behaviour.
-3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, run it locally against the live feed, then push and read the `Test` run (see *Headless test*). Done when the local run prints `OK` with real values from the live feed for your feature, the `Test` run is green, and nothing else in the output changed unexpectedly.
+3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour (and `tools/test_feed.py` for a change to how `pricefeed.py` renders), run it locally against the live feed, then push and read the `Test` run (see *Headless test*). Done when the local run prints `OK` with real values from the live feed for your feature, the `Test` run is green, and nothing else in the output changed unexpectedly.
 4. **Install.** Back up the installed copies of the files you changed, then copy the addon files into the game folder (see *Install*). Done when `cmp` shows each installed file is identical to the project copy.
 5. **Report.** Push the last commits and update the PR, then tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes), with the PR link.
 
@@ -62,6 +62,7 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 - **No server lookups in bulk passes.** Loops over thousands of items check `Cached(id)` (`C_Item.IsItemDataCachedByID`) before `GetItemInfo` or name and quality lookups. Uncached lookups queue server requests.
 - **Bulk work is spread over frames** with `C_Timer.NewTicker` in chunks of 150 to 400 items, and calls `Series(key, true)` (no cache) to keep memory flat.
 - **Forever's names and chat.** Character names are "First Surname" with no realm: `UnitName("player")` returns the first name and the surname, and chat senders arrive as "First Surname". Use senders exactly as the game gives them (whisper targets, comparisons); never add a realm. `C_ChatInfo.AreOutgoingAddonChatMessagesRestricted()` is true there while guild addon messages still go out, so try the send and read its result (0 is sent). Guild senders arrive as secret values during fights. Chat goes out through `C_ChatInfo.SendChatMessage`; links use quality-named colours (`|cnIQ1:`).
+- **Chat is untrusted.** `!ph` requests come from anyone in guild chat, /say or a whisper. A reply never repeats the request text, and only our own request's link is learnt (`ns.Learn`) or echoed as sent; someone else's link is echoed only when its name is the one we know for the item.
 - **Auctionator is optional.** Every Auctionator call is guarded or wrapped in `pcall`, and an event listener never raises into Auctionator's loop.
 
 ## Headless test
@@ -70,6 +71,12 @@ Run it on this PC with `tools/test.py`, which runs `tools/test.lua` under Lua 5.
 
 ```sh
 python tools/test.py
+```
+
+`tools/test_feed.py` tests the feed side: it gives `pricefeed.py` made-up Umbral answers with code, quotes and control characters where numbers and names belong, renders both files and loads them under Lua 5.1 (no network; also needs `lupa`). Run it after any change to `pricefeed.py`'s rendering:
+
+```sh
+python tools/test_feed.py
 ```
 
 To test other feed files, pass them: `python tools/test.py path/to/Data.lua path/to/DataExtra.lua`. Day numbers use the PC's local time zone (Copenhagen time, like the game's realm); don't set `TZ`, since the Windows C runtime misreads zone names like `Europe/Copenhagen` and falls back to UTC.
@@ -111,7 +118,7 @@ The game copy lives in `C:\Program Files (x86)\World of Warcraft\_forever_\Inter
 - **PC tray app** (`app/`, see `app/README.md`): `PriceHistoryFeed.exe` imports `pricefeed.py` and writes straight into the addon folder. It also carries the addon files and installs or updates them: the `.toc`, `Bindings.xml` and every file the `.toc` lists, so a new addon file needs only its `.toc` entry. Installed copies also update the addon from this repository's GitHub releases (or the newest commit on `main`, if chosen), comparing the toc `## Version`, and offer a newer `PriceHistoryFeed-Setup-*.exe` release asset as an app update; they never copy `Data.lua` or `DataExtra.lua` from GitHub. The app is `feedapp.py` (entry), `core.py` (settings, feed worker, Windows), `addon.py` (install, backups, uninstall, GitHub) and `gui.py` (tray, window, setup wizard). `app/build.ps1` builds `PriceHistoryFeed-Setup-<version>.exe` (PyInstaller folder build plus Inno Setup); rebuild after changing the app, `pricefeed.py` or the addon files. Raise `APP_VERSION` in `core.py` for each build, and the toc `## Version` when the addon changes, so installed copies get offered the update; a release carries `PriceHistory-<version>.zip` and the Setup. Test the app next to an installed copy with `PHFEED_DRY_RUN=1` (no autostart or scheduled-task changes) and `--data-dir`. The installed app keeps its data in `%LOCALAPPDATA%\PriceHistoryFeed`.
 - **Homeserver: retired.** The old CT 103 feed and the PC's `PriceHistory feed sync` task are gone. The app's "turn off the homeserver sync" option stays only for PCs that still have the old task.
 
-Before reading or changing the `Data.lua` or `DataExtra.lua` formats, read `feed/README.md`. `pricefeed.py` stays standard-library only. The tray app sets its settings with `pricefeed.configure()`; the environment variables still work when it's run on its own.
+Before reading or changing the `Data.lua` or `DataExtra.lua` formats, read `feed/README.md`. Both files are Lua code the game runs, built from Umbral's answers: every value reaches them through `lua_str` (strings), `num` or `whole` (numbers) or `token` (bonus keys, icon names), never as written, and `tools/test_feed.py` checks that. `pricefeed.py` stays standard-library only. The tray app sets its settings with `pricefeed.configure()`; the environment variables still work when it's run on its own.
 
 - Format changes stay backward compatible with the installed addon. Deploy a feed change only after the addon that reads it is installed.
 - Field names are stable. `next` and `every` live in `Data.lua`, and the header countdown reads them.

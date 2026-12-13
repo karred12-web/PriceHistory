@@ -109,15 +109,18 @@ function G.Timestamp(e)
 end
 
 -- The item a request names: a link, an item ID or a name (an exact name first, then the first
--- match with prices). Returns key, link.
-function G.Resolve(q)
+-- match with prices). Returns key, link. own: our own request; only then is the link's name
+-- learnt. Someone else's link is only echoed when its name is the one we know for the item, so a
+-- crafted link can't rename items here or put its text in our replies.
+function G.Resolve(q, own)
   -- A whole link, with either colour format: "|cffffffff|H..." or the newer "|cnIQ1:|H...".
   -- A reply only ever echoes a whole link; a partial one could get the message refused.
   local link = q:match("|c[^|]*|Hitem:.-|h%[.-%]|h|r")
   local part = link or q:match("|Hitem:.-|h%[.-%]|h")
   if part then
     local key = ns.KeyFor(part)
-    if key then ns.Learn(key, link or part) end
+    if key and own then ns.Learn(key, link or part) end
+    if link and not own and not (key and link:match("|h%[(.-)%]|h") == ns.NameOf(key)) then link = nil end
     return key, link
   end
   local id = tonumber(q)
@@ -133,12 +136,14 @@ function G.Resolve(q)
   return hits[1]
 end
 
--- The reply text for a request, or nil when the request names nothing.
-function G.Answer(q)
+-- The reply text for a request, or nil when the request names nothing. own: our own request.
+-- The request text is never repeated: in guild mode that would let anyone post through us.
+G.NO_ITEM = "no item matches that name, ID or link"
+function G.Answer(q, own)
   q = strtrim(q or "")
   if q == "" then return nil end
-  local key, link = G.Resolve(q)
-  if not key then return G.PREFIX .. "no item called \"" .. q:sub(1, 60) .. "\"" end
+  local key, link = G.Resolve(q, own)
+  if not key then return G.PREFIX .. G.NO_ITEM end
   local item = link or ns.LinkOf(key) or ("[" .. ns.NameOf(key) .. "]")
   local sum = ns.Summary(ns.Series(key))
   if not sum then return G.PREFIX .. item .. ": no price data yet", key end
@@ -269,7 +274,7 @@ function G.OnRequest(source, msg, author)
   if seen[id] and now - seen[id] < G.ITEM_COOLDOWN then return end
   if lastAsker[author] and now - lastAsker[author] < G.ASKER_COOLDOWN then return end
   seen[id], lastAsker[author] = now, now
-  local reply, key = G.Answer(q)
+  local reply, key = G.Answer(q, own)
   if not reply then return end
   if source == "whisper" then return Deliver(reply, author, own, chan) end
   if own then
@@ -279,7 +284,9 @@ function G.OnRequest(source, msg, author)
   end
   local c = Claims(id)
   if c.asker then return end
-  c.match = key and ("[" .. ns.NameOf(key) .. "]") or ("\"" .. strtrim(q):sub(1, 60) .. "\"")
+  -- What another copy's guild answer to this request contains ("no item" also matches older
+  -- copies, which quoted the request).
+  c.match = key and ("[" .. ns.NameOf(key) .. "]") or (G.PREFIX .. "no item")
   local wait = G.WAIT
   if Claim(id, false) then
     c.me = G.WireName()
