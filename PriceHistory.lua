@@ -565,6 +565,7 @@ local function InitDB()
   o.craftProf = o.craftProf or "all"
   o.detailTab = o.detailTab or "overview"
   o.minimap = o.minimap or { angle = 200 }
+  if o.guildReply == nil then o.guildReply = true end -- answer "!ph <item>" in guild chat
   DB.pos = DB.pos -- { point, relPoint, x, y } of the standalone window
   DB.size = DB.size -- { w, h }
 end

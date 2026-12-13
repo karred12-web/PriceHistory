@@ -22,6 +22,9 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - Rows show the item, a detail line (buy and repost prices, the recipe's cost, units listed) and the profit or price with its change. Hover for the full breakdown; right-click to watch, link, or search the auction house.
 - Send the Flips list or your watchlist to an Auctionator shopping list, with each flip capped at its buy-under price.
 
+**Guild chat**
+- Guild members type `!ph` and an item (a name, an item ID or a shift-clicked link) and Price History answers in guild chat with the price, the usual (14-day median) price and its change, units listed, TSM sales and when the price was scanned, for example `[PH] [Dreamfoil] 68.5s (usual 64s, +7%) · 10700 listed · as of 13 Dec 21:25 (40m ago) · Data by Umbral Market`. If several members run Price History, the asker's own copy answers first and the others stay quiet. Turn it off in Settings or with `/ph guild`.
+
 **Item page** (the right pane)
 - Header with the price, change against the 14-day median, data source and time, a Watch star and a Search AH button at the auction house.
 - **Overview:** the chart, a stats strip (now, median, low, high, listed, data points) and an advice bar with the verdict and the auction house prices: post at, buy under, the usual price and what a vendor pays.
@@ -87,6 +90,7 @@ Only your own faction's auction house shows at first. To see another one (the ot
 | `/ph dock` | Turn docking at the auction house on or off |
 | `/ph ahtab` | Turn the auction house tab on or off (after `/reload`) |
 | `/ph tooltip` | Turn the tooltip lines on or off |
+| `/ph guild` | Turn the `!ph <item>` answers in guild chat on or off |
 | `/ph minimap` | Show or hide the minimap button |
 | `/ph reset` | Reset the window's position, size and scale |
 | `/ph sync` | Archive Auctionator's data now (it also runs at login and when the auction house closes) |
@@ -142,7 +146,7 @@ Umbral Market's data is free on two conditions: credit "Data by Umbral Market" w
 | `PriceHistory.lua` | Data access, robust prices, names and search, archive and game events (no interface) |
 | `Extra.lua` | Reads `DataExtra.lua` |
 | `Market.lua` | Categories, liquidity, demand outlook, flips, cross-house flips, crafting and posting advice |
-| `UI/` | The interface: window and hosts, lists, item page, chart, settings, auction house, tooltips, minimap button, commands |
+| `UI/` | The interface: window and hosts, lists, item page, chart, settings, auction house, tooltips, minimap button, commands, guild chat answers |
 | `Utility.lua` | Generated pre-BiS and consumable tables; see `tools/` |
 | `Data.lua` | Seed snapshot |
 | `feed/` | The price feed engine the app runs. See `feed/README.md` |

@@ -39,6 +39,7 @@ The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface.
 | `UI\Settings.lua` | The settings page and most settings | setting registrations |
 | `UI\AuctionHouse.lua` | Auctionator tab, docking, following Auctionator's selection, AH search, shopping list export | `UI.OpenLink`, `SearchAH`, `ExportShopping` |
 | `UI\Tooltip.lua`, `Minimap.lua`, `Commands.lua` | Item tooltip lines, minimap button, slash commands and keybinding | |
+| `UI\Guild.lua` | `!ph <item>` answers in guild chat: resolving the item, the reply text with its timestamp, cooldowns and standing down when another member answers | `UI.Guild` |
 
 The interface is one app frame (`UI.app`) that moves between three hosts: the standalone window (`PriceHistoryFrame`), the same window docked to the auction house's right edge, and Auctionator's auction house tab (`PriceHistoryAHTab`). It's built on first open and lays itself out from its own size, so every host gets the same features; under 900 pixels wide the rail shows icons only.
 
