@@ -20,6 +20,33 @@ end
 -- Price data from here is only used while the Umbral source is selected.
 function E.Active() return E.has and ns.UseFeed and ns.UseFeed() end
 
+-- Your own house is always shown. The other factions' houses (and Blackwater) are off until you
+-- add them in the settings (opts.houses[faction] = true). Every price read from another house
+-- goes through E.Snap or E.HouseDays, which check this, so tooltips, chart lines, the Market tab
+-- and cross-house flips all follow it.
+function E.Shown(h)
+  if h == nil then return false end
+  if h == E.MAIN then return true end
+  local v = E.houses[h]
+  local DB = ns.GetDB and ns.GetDB()
+  return v and DB and DB.opts and DB.opts.houses and DB.opts.houses[v.faction] and true or false
+end
+function E.SetShown(h, on)
+  local v = E.houses[h]
+  local DB = ns.GetDB and ns.GetDB()
+  if not (v and DB and h ~= E.MAIN) then return end
+  DB.opts.houses = DB.opts.houses or {}
+  DB.opts.houses[v.faction] = on and true or nil
+  if ns.Market then ns.Market.Invalidate() end
+end
+-- The other houses of this ruleset, sorted by id.
+function E.OtherHouseIDs()
+  local out = {}
+  for h in pairs(E.houses) do if h ~= E.MAIN then out[#out + 1] = h end end
+  table.sort(out)
+  return out
+end
+
 local function split(s)
   local t = {}
   for v in string.gmatch(s .. ",", "([^,]*),") do t[#t + 1] = v end
@@ -67,7 +94,7 @@ end
 
 -- Latest scan of a house: key is an item id or "id:bkey" for a variant.
 function E.Snap(house, key)
-  if not (house and E.Active()) then return nil end
+  if not (house and E.Active() and E.Shown(house)) then return nil end
   local hs = X.snap and X.snap[house]
   if not hs then return nil end
   local raw = hs[key]
@@ -101,7 +128,7 @@ local function ParseDays(raw, base)
 end
 
 function E.HouseDays(house, id)
-  if not E.Active() then return {} end
+  if not (E.Active() and E.Shown(house)) then return {} end
   local raw = X.hd and X.hd[house] and X.hd[house][id]
   return raw and ParseDays(raw, X.base) or {}
 end
@@ -115,7 +142,7 @@ function E.HouseFair(house, id)
   return ns.Median(t)
 end
 
--- Every other house's current price for the tooltip and detail view.
+-- Every other house's current price (the ones shown) for the tooltip and detail view.
 function E.OtherHouses(key)
   local out = {}
   for h in pairs(E.houses) do

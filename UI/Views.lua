@@ -141,6 +141,13 @@ function KIND_SUB.arb(r)
   local E = ns.Extra
   return E.HouseName(r.buyHouse) .. " to " .. E.HouseName(r.sellHouse) .. "  ·  buy under " .. ns.Short(r.buyUnder)
 end
+-- Cross-house flips need the neutral house, which is off until it's added in the settings.
+local function CrossHouse() local E = ns.Extra; return E and E.NEUTRAL and E.Shown(E.NEUTRAL) or false end
+local function FlipKind()
+  local k = UI.Opt("flipKind") or "all"
+  if k == "arb" and not CrossHouse() then return "all" end
+  return k
+end
 
 UI.RegisterView({
   id = "flips", label = "Flips", order = 30,
@@ -154,8 +161,10 @@ UI.RegisterView({
     { label = "Show", width = 132,
       tip = "Repost flips on your house, cross-house flips between your house and the neutral one, or vendor flips",
       choices = function()
-        return { { value = "all", text = "All ideas" }, { value = "flip", text = "Repost" },
-          { value = "arb", text = "Cross-house" }, { value = "vendor", text = "Vendor" } }, UI.Opt("flipKind")
+        local out = { { value = "all", text = "All ideas" }, { value = "flip", text = "Repost" } }
+        if CrossHouse() then out[#out + 1] = { value = "arb", text = "Cross-house" } end
+        out[#out + 1] = { value = "vendor", text = "Vendor" }
+        return out, FlipKind()
       end,
       pick = function(v) UI.SetOpt("flipKind", v) end },
     FILTER_VALUE, FILTER_PROFIT, FILTER_LIQ,
@@ -163,7 +172,7 @@ UI.RegisterView({
   fetch = function(ctx)
     local ideas = ns.Market.Ideas(ctx.refresh)
     if not ideas then return nil, "Analysing the latest scan..." end
-    local kind, items = UI.Opt("flipKind") or "all", {}
+    local kind, items = FlipKind(), {}
     for _, r in ipairs(ideas) do
       if kind == "all" or r.kind == kind then
         items[#items + 1] = { key = r.key, data = r, right = UI.Profit(r.profit), right2 = LiqText(r.liq),

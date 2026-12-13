@@ -214,6 +214,40 @@ sum = ns.Summary(s)
 print("  latest", g(sum.last.price), "median", g(sum.med), ns.Stamp(sum.last))
 SlashCmdList.PRICEHISTORY("source external")
 
+print("== Other auction houses (off by default)")
+-- Only your own faction's house shows until the others are added in the settings.
+local houseSettings = {}
+for _, def in ipairs(UI.settings) do
+  if def.kind == "toggle" and def.label:find("^Show the .* auction house$") then houseSettings[#houseSettings + 1] = def end
+end
+if EXTRA then
+  local E = ns.Extra
+  print("  settings:", (function() local t = {} for _, def in ipairs(houseSettings) do t[#t + 1] = def.label .. " = " .. tostring(def.get()) end return table.concat(t, "; ") end)())
+  check(#houseSettings == #E.OtherHouseIDs() and #houseSettings > 0, "one setting per other house")
+  local allOff = true
+  for _, def in ipairs(houseSettings) do if def.get() then allOff = false end end
+  check(allOff, "other houses are off by default")
+  check(#E.OtherHouses("13463") == 0 and not E.Snap(E.NEUTRAL, 13463) and #E.HouseDays(E.NEUTRAL, 13463) == 0,
+    "no prices from hidden houses")
+  check(E.Snap(E.MAIN, 13463) ~= nil, "your own house still shows")
+  SlashCmdList.PRICEHISTORY("13463")
+  local ovh = UI.detailPane.pages.overview
+  check(#(ovh.chart.spec.overlays or {}) == 0 and not ovh.houses:IsShown(), "no house lines on the chart, and no Houses button")
+  local Mk = ns.Market
+  Mk.Invalidate()
+  local arbs = 0
+  Mk.Ideas(function() end)
+  RunTimers()
+  local ideas = Mk.Ideas() or {}
+  for _, r in ipairs(ideas) do if r.kind == "arb" then arbs = arbs + 1 end end
+  check(#ideas > 0 and arbs == 0, "no cross-house flips without the neutral house (" .. arbs .. " of " .. #ideas .. " ideas)")
+  -- Add them back; the rest of the test runs with every house shown.
+  for _, def in ipairs(houseSettings) do def.set(true) end
+  check(E.Snap(E.NEUTRAL, 13463) ~= nil and #E.OtherHouses("13463") == #houseSettings, "added houses show again")
+else
+  check(#houseSettings == 0, "no house settings without DataExtra.lua")
+end
+
 print("== Window: item page for Dreamfoil")
 SlashCmdList.PRICEHISTORY("13463")
 local win, d = PriceHistoryFrame, UI.detailPane

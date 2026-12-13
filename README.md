@@ -41,7 +41,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 
 **Deal finding**
 - **Flips:** buy below the usual price, repost just under it. Every idea shows the price to buy at or under, the repost price and the profit after the auction house cut.
-- **Cross-house flips** between your auction house and the neutral one (Blackwater), only where the neutral house visibly trades the item.
+- **Cross-house flips** between your auction house and the neutral one (Blackwater), only where the neutral house visibly trades the item. Needs Blackwater shown in the settings (off by default).
 - **Vendor flips:** items listed below what a vendor pays for them (the item's sell price from the game).
 - **Crafting margins:** profitable recipes ranked by profit and liquidity, filtered to your professions at your skill. Hovering a recipe shows the cost of every reagent.
 - **Latest:** a snapshot of the newest scan, sorted by biggest move, highest value or most units listed.
@@ -75,6 +75,8 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 3. Restart the game client fully. WoW reads a new `.toc` file list only on a full restart; `/reload` is enough for new data afterwards.
 
 Without a feed, the addon runs on Auctionator scans (and `Data.lua`, if one is there). The cross-house, TSM, crafting, variant and hourly features need `DataExtra.lua`.
+
+Only your own faction's auction house shows at first. To see another one (the other faction's, or Blackwater, the neutral house), tick **Show the … auction house** under Data in the settings. Its prices then appear in tooltips, as a line on the chart and on the Market tab. Cross-house flips need Blackwater shown.
 
 ## Using it
 

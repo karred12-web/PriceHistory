@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Price History
 ## Notes: Price history, flips, cross-faction prices and crafting margins, built on Auctionator and the Umbral Market feed.
-## Version: 5.4.0
+## Version: 5.5.0
 ## SavedVariables: PriceHistoryDB
 ## OptionalDeps: Auctionator
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
