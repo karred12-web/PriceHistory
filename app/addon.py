@@ -211,6 +211,21 @@ def saved_variables(addon_dir):
     return out
 
 
+def move_saved_variables(addon_dir, data_dir, bak=None):
+    """Move the addon's saved settings (every account's) into bak, or a new backup folder in
+    data_dir, under SavedVariables\\<account>. Returns the number of files moved."""
+    moved = 0
+    for p in saved_variables(addon_dir):
+        acct = os.path.basename(os.path.dirname(os.path.dirname(p)))
+        dst_dir = bak or os.path.join(data_dir, f"addon-backup-{time.strftime('%Y%m%d-%H%M%S')}-saved-settings")
+        os.makedirs(os.path.join(dst_dir, "SavedVariables", acct), exist_ok=True)
+        shutil.move(p, os.path.join(dst_dir, "SavedVariables", acct, os.path.basename(p)))
+        moved += 1
+    if moved:
+        log.info(f"moved {moved} saved-settings file(s) to {bak or data_dir}")
+    return moved
+
+
 def uninstall(addon_dir, data_dir, saved=False):
     """Remove the addon's folder (prices included). The addon files and, with saved, the
     saved settings are moved to a backup folder first, so it can be restored."""
@@ -220,14 +235,7 @@ def uninstall(addon_dir, data_dir, saved=False):
     if not installed(addon_dir) and os.listdir(addon_dir):
         raise UpdateError(f"{addon_dir} doesn't look like the Price History addon (no {ADDON}.toc); left alone.")
     bak = _backup(addon_dir, data_dir, addon_files(addon_dir), "uninstalled")
-    moved = 0
-    if saved:
-        for p in saved_variables(addon_dir):
-            acct = os.path.basename(os.path.dirname(os.path.dirname(p)))
-            dst_dir = bak or os.path.join(data_dir, f"addon-backup-{time.strftime('%Y%m%d-%H%M%S')}-uninstalled")
-            os.makedirs(os.path.join(dst_dir, "SavedVariables", acct), exist_ok=True)
-            shutil.move(p, os.path.join(dst_dir, "SavedVariables", acct, os.path.basename(p)))
-            moved += 1
+    moved = move_saved_variables(addon_dir, data_dir, bak) if saved else 0
     shutil.rmtree(addon_dir)
     log.info(f"uninstalled the addon from {addon_dir}" + (f", moved {moved} saved-settings file(s)" if moved else ""))
     return bak
@@ -304,7 +312,15 @@ class GitHub:
 
     def latest_release(self):
         """The newest release's addon and app: ({addon info}, {app info} or None)."""
-        r = self.json(f"/repos/{self.repo}/releases/latest")
+        try:
+            r = self.json(f"/repos/{self.repo}/releases/latest")
+        except UpdateError as e:
+            # /releases/latest answers 404 both for a repository without releases and for one
+            # GitHub doesn't show us: ask for the repository to tell them apart.
+            if not e.args[0].startswith("GitHub doesn't show"):
+                raise
+            self.json(f"/repos/{self.repo}")   # raises the not-found message if that's it
+            raise UpdateError(f"{self.repo} has no releases on GitHub yet.") from None
         tag = r.get("tag_name") or "?"
         assets = r.get("assets") or []
         base = {"channel": "release", "ref": tag, "title": r.get("name") or tag, "page": r.get("html_url"),
@@ -500,6 +516,9 @@ def install_app_update(settings, data_dir, progress=None):
         raise UpdateError("No newer version of the app on GitHub.")
     if not core.frozen():
         raise UpdateError("This copy runs from source; update it with git instead.")
+    if not (app.get("digest") or "").startswith("sha256:"):   # Setup runs as you: only a checked one
+        raise UpdateError("GitHub gave no checksum for that Setup, so it wasn't installed. "
+                          "Download it from the release page instead.")
     data = github(settings).download(dict(app, asset=True), progress)
     folder = os.path.join(data_dir, "updates")
     os.makedirs(folder, exist_ok=True)
@@ -516,3 +535,26 @@ def install_app_update(settings, data_dir, progress=None):
     log.info(f"starting the app update {app['version']}: {path}")
     subprocess.Popen(args, close_fds=True)
     return app["version"]
+
+
+def update_now(settings, data_dir, do_addon=True, do_app=True, progress=None):
+    """Ask GitHub now and install what's newer, without the usual second click: the addon
+    (GitHub's, else the bundled copy if that's newer), then the app, whose Setup closes this
+    app, updates it and starts it again. Returns {"addon": version installed or None, "app":
+    version whose Setup started or None, "app_error": why the app wasn't updated after the
+    addon was, "addon_state": status()}; a failed check or install raises UpdateError."""
+    check_updates(settings)
+    out = {"addon": None, "app": None, "app_error": None}
+    if do_addon and not core.check_addon_dir(settings["addon_dir"]):
+        st = status(settings)
+        if st["state"] in ("missing", "older"):
+            out["addon"] = install_best(settings, data_dir, progress)
+    if do_app and app_update(settings):
+        try:
+            out["app"] = install_app_update(settings, data_dir, progress)
+        except UpdateError as e:
+            if not out["addon"]:
+                raise
+            out["app_error"] = str(e)   # the addon went in; say why the app didn't
+    out["addon_state"] = status(settings)
+    return out

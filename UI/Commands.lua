@@ -113,8 +113,7 @@ SlashCmdList["PRICEHISTORY"] = function(msg)
     return
   end
   if msg:find("|Hitem:") then return UI.OpenLink(msg) end
-  local id = tonumber(msg)
-  if id then return UI.Open(tostring(id)) end
+  if msg:match("^%d+$") and #msg <= 9 then return UI.Open(tostring(tonumber(msg))) end
   local hits = ns.Search(msg)
   if #hits == 1 then return UI.Open(hits[1]) end
   UI.Open()

@@ -383,6 +383,40 @@ class App:
         self.run_task("Downloading the app update",
                       lambda: addon.install_app_update(self.settings, self.data_dir, self.download_progress), done)
 
+    def update_now(self, do_addon=True, do_app=True):
+        """One click: ask GitHub now and install whatever is newer (the addon, the app or both)."""
+        s = self.settings
+        if do_addon and not do_app and core.check_addon_dir(s["addon_dir"]):
+            messagebox.showerror(APP, "Pick WoW: Forever's folder in Settings first.", parent=self.top())
+            return
+        what = "the addon and the app" if do_addon and do_app else "the addon" if do_addon else "the app"
+
+        def done(r, err):
+            if err:
+                messagebox.showerror(APP, f"Couldn't update {what}.\n\n{err}", parent=self.top())
+                return
+            msg = []
+            if r["addon"]:
+                self.feed.request()
+                msg.append(f"Price History {r['addon']} is installed."
+                           + (" Type /reload in game to load it." if core.wow_running(s["addon_dir"]) else ""))
+            elif do_addon:
+                st = r["addon_state"]
+                msg.append(f"Price History {st['installed']} is up to date." if st["installed"] else
+                           "The addon isn't installed: pick WoW: Forever's folder in Settings.")
+            if r["app"]:
+                msg.append(f"{APP} {r['app']} is installing: the app closes and starts again in a moment.")
+            elif r["app_error"]:
+                msg.append(f"{APP} wasn't updated: {r['app_error']}")
+            elif do_app:
+                msg.append(f"{APP} {APP_VERSION} is up to date.")
+            if r["app"]:   # Setup closes this app: a notification outlives it, a dialog wouldn't
+                self.notify("Updating", " ".join(msg))
+            else:
+                messagebox.showinfo(APP, "\n\n".join(msg), parent=self.top())
+        self.run_task(f"Updating {what}", lambda: addon.update_now(s, self.data_dir, do_addon, do_app,
+                                                                    self.download_progress), done, lock_feed=True)
+
     def uninstall_addon(self):
         s = self.settings
         if not addon.installed(s["addon_dir"]):
@@ -451,6 +485,7 @@ class App:
             M(lambda _: self.feed.summary()[1], None, enabled=False, visible=lambda _: bool(self.feed.summary()[1])),
             Menu.SEPARATOR,
             M("Check for new prices now", lambda icon, item: self.feed.request()),
+            M("Update the addon and app now", on_ui(self.update_now), visible=lambda _: self.settings["setup_done"]),
             M(addon_item, on_ui(self.install_addon),
               visible=lambda _: self.settings["setup_done"] and self.addon_status()["state"] in ("missing", "older")),
             M(lambda _: f"Install {APP} {(addon.app_update(self.settings) or {}).get('version')}",
@@ -722,6 +757,9 @@ class HomePage(Page):
         btns.pack(side="right", anchor="n")
         self.check_btn = ttk.Button(btns, text="Check now", style="Accent.TButton", command=self.app.feed.request)
         self.check_btn.pack(fill="x")
+        self.update_btn = ttk.Button(btns, text="Update now", command=self.app.update_now)
+        self.update_btn.pack(fill="x", pady=(px(6), 0))
+        w.label(btns, "addon and app", "small", "muted", "card").pack()
         tiles = tk.Frame(self.body, bg=p["bg"])
         tiles.pack(fill="x", pady=(0, self.gap))
         self.tiles = {}
@@ -765,6 +803,7 @@ class HomePage(Page):
         self.head.config(text=head)
         self.detail.config(text=detail)
         self.enable(self.check_btn, f.state != "working")
+        self.enable(self.update_btn, not self.app.busy)
         now = time.time()
         if st.get("scanned"):
             self.tiles["scan"][0].config(text=core.local_time(st["scanned"]))
@@ -862,6 +901,9 @@ class AddonPage(Page):
         self.gh_line.pack(side="left", anchor="w")
         self.gh_btn = ttk.Button(r, text="Check now", command=self.app.check_updates)
         self.gh_btn.pack(side="right")
+        self.upd_btn = ttk.Button(r, text="Update now", style="Accent.TButton",
+                                  command=lambda: self.app.update_now(do_app=False))
+        self.upd_btn.pack(side="right", padx=(0, px(8)))
         self.gh_sub = w.label(u, "", "small", "muted", "card", wrap=560)
         self.gh_sub.pack(anchor="w", pady=(px(2), 0))
         self.gh_err = w.label(u, "", "small", "err", "card", wrap=560)
@@ -962,6 +1004,7 @@ class AddonPage(Page):
         else:
             self.gh_err.pack_forget()
         self.enable(self.gh_btn, not busy)
+        self.enable(self.upd_btn, not busy and st != "nofolder")
         self.bundled_btn.config(text=f"Install the bundled copy ({a['bundled']})" if a["bundled"] else
                                 "No bundled copy")
         self.enable(self.bundled_btn, not busy and bool(a["bundled"]) and st != "nofolder")
@@ -1320,6 +1363,8 @@ class AboutPage(Page):
         self.app_line.pack(anchor="w")
         r = w.row(txt, pady=(px(8), 0))
         self.app_btn = ttk.Button(r, text="Install update", style="Accent.TButton", command=self.app.install_app_update)
+        self.now_btn = ttk.Button(r, text="Update now", command=lambda: self.app.update_now(do_addon=False))
+        self.now_btn.pack(side="left", padx=(0, px(8)))
         self.check_btn = ttk.Button(r, text="Check for updates", command=self.app.check_updates)
         self.check_btn.pack(side="left")
         lk = w.row(txt, pady=(px(10), 0))
@@ -1399,7 +1444,7 @@ class AboutPage(Page):
         if app:
             self.app_line.config(text=f"Version {app['version']} is available on GitHub.", fg=self.t.p["accent"])
             if not self.app_btn.winfo_ismapped():
-                self.app_btn.pack(side="left", padx=(0, self.t.px(8)), before=self.check_btn)
+                self.app_btn.pack(side="left", padx=(0, self.t.px(8)), before=self.now_btn)
         else:
             self.app_line.config(text=("Up to date" if latest.get("app") else "Not checked yet" if not latest.get(
                 "checked") else "No app release found") + f" · checked {core.ago(latest.get('checked'))}",
@@ -1407,6 +1452,7 @@ class AboutPage(Page):
             self.app_btn.pack_forget()
         busy = bool(self.app.busy)
         self.enable(self.app_btn, not busy)
+        self.enable(self.now_btn, not busy and core.frozen())
         self.enable(self.check_btn, not busy)
         if self.app.old_sync:
             if not self.sync_row.winfo_ismapped():
@@ -2044,10 +2090,8 @@ def uninstall_prompt(data_dir, settings):
     want_addon, want_saved, want_data = v_addon.get(), v_saved.get(), v_data.get()
     root.destroy()
     try:
-        if want_saved and not want_addon and sv:
-            for f in sv:
-                os.remove(f)
-            log.info(f"uninstall: removed {len(sv)} saved-settings file(s)")
+        if want_saved and not want_addon and sv:   # moved to a backup, like when the addon goes too
+            addon.move_saved_variables(d, data_dir)
         if want_addon and has_addon:
             addon.uninstall(d, data_dir, saved=want_saved)
     except (OSError, addon.UpdateError) as e:

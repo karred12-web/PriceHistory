@@ -468,13 +468,17 @@ end
 
 -- Full market pass over every item the chosen source covers, spread over frames.
 -- One pass fills both lists: ideas (flips, best first) and snapshot (every item in the latest data).
-local ideas, snapshot, running, waiting = nil, nil, false, {}  -- waiting: set of callbacks
-function M.Invalidate() ideas, snapshot, crafts = nil, nil, nil end
+-- gen counts invalidations: a pass started before the latest one (the source, a filter or the
+-- archive changed while it ran) starts over instead of storing results from the old settings.
+local ideas, snapshot, running, waiting, gen = nil, nil, false, {}, 0  -- waiting: set of callbacks
+function M.Invalidate() ideas, snapshot, crafts = nil, nil, nil; gen = gen + 1 end
 
-local function Run(callback)
+local Run
+function Run(callback)
   if callback then waiting[callback] = true end
   if running then return end
   running = true
+  local myGen = gen
   local days, latest = ScanDays()
   M.scanDays, M.latest = days, latest
   local keys, seen = {}, {}
@@ -491,6 +495,11 @@ local function Run(callback)
   local out, all, i, opts, today = {}, {}, 1, M.Options(), ns.Today()
   local ticker
   ticker = C_Timer.NewTicker(0, function()
+    if myGen ~= gen then -- invalidated mid-pass: start over with the current settings
+      ticker:Cancel()
+      running = false
+      return Run()
+    end
     local stop = math.min(i + 150, #keys)
     for j = i, stop do
       local k = keys[j]

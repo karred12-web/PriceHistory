@@ -62,7 +62,7 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 - **No server lookups in bulk passes.** Loops over thousands of items check `Cached(id)` (`C_Item.IsItemDataCachedByID`) before `GetItemInfo` or name and quality lookups. Uncached lookups queue server requests.
 - **Bulk work is spread over frames** with `C_Timer.NewTicker` in chunks of 150 to 400 items, and calls `Series(key, true)` (no cache) to keep memory flat.
 - **Forever's names and chat.** Character names are "First Surname" with no realm: `UnitName("player")` returns the first name and the surname, and chat senders arrive as "First Surname". Use senders exactly as the game gives them (whisper targets, comparisons); never add a realm. `C_ChatInfo.AreOutgoingAddonChatMessagesRestricted()` is true there while guild addon messages still go out, so try the send and read its result (0 is sent). Guild senders arrive as secret values during fights. Chat goes out through `C_ChatInfo.SendChatMessage`; links use quality-named colours (`|cnIQ1:`).
-- **Chat is untrusted.** `!ph` requests come from anyone in guild chat, /say or a whisper. A reply never repeats the request text, and only our own request's link is learnt (`ns.Learn`) or echoed as sent; someone else's link is echoed only when its name is the one we know for the item.
+- **Chat is untrusted.** `!ph` requests come from anyone in guild chat, /say or a whisper. A reply never repeats the request text, and only our own request's link is learnt (`ns.Learn`) or echoed as sent; someone else's link is echoed only when its name is the one we know for the item. At most `G.BUDGET` answers go out a minute, and a "the asker answered" claim counts only from the asker.
 - **Auctionator is optional.** Every Auctionator call is guarded or wrapped in `pcall`, and an event listener never raises into Auctionator's loop.
 
 ## Headless test
@@ -72,6 +72,8 @@ Run it on this PC with `tools/test.py`, which runs `tools/test.lua` under Lua 5.
 ```sh
 python tools/test.py
 ```
+
+`tools/test_app.py` tests the tray app's update and uninstall logic (`app/addon.py`: **Update now**, the Setup checksum, saved-settings backups) against a fake GitHub, with nothing started. Run it after changing `app/addon.py`: `python tools/test_app.py`.
 
 `tools/test_feed.py` tests the feed side: it gives `pricefeed.py` made-up Umbral answers with code, quotes and control characters where numbers and names belong, renders both files and loads them under Lua 5.1 (no network; also needs `lupa`). Run it after any change to `pricefeed.py`'s rendering:
 

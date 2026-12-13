@@ -28,14 +28,15 @@ this module, or from the PF_* environment variables when it runs on its own.
 """
 import datetime
 import glob
-import gzip
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import time
 import urllib.request
+import zlib
 
 API = "https://umbralmarket.com/api/forever/v1"
 USER_AGENT = "PriceHistory-addon-feed/1.0 (personal use)"
@@ -77,6 +78,7 @@ DUE_LATE = 1800    # and stop when it is this late (Umbral or Blizzard outage)
 EPOCH_2020 = 1577836800
 DAY0 = datetime.date(2020, 1, 1)
 CREDIT = "Data by Umbral Market (umbralmarket.com/forever)"
+MAX_BODY = 200_000_000   # the largest answer taken, before and after unzipping (the biggest is ~20 MB)
 
 
 class FeedError(Exception):
@@ -103,9 +105,16 @@ def get_json(path):
     req = urllib.request.Request(API + path, headers={
         "User-Agent": USER_AGENT, "Accept-Encoding": "gzip", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=90) as r:
-        body = r.read()
-        if r.headers.get("Content-Encoding") == "gzip":
-            body = gzip.decompress(body)
+        body = r.read(MAX_BODY + 1)
+        gz = r.headers.get("Content-Encoding") == "gzip"
+    too_big = FeedError(f"Umbral's answer to {path.split('?')[0]} is over {MAX_BODY // 1_000_000} MB; not read")
+    if len(body) > MAX_BODY:
+        raise too_big
+    if gz:   # unzipped with a cap, so a small download can't unpack to gigabytes
+        z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        body = z.decompress(body, MAX_BODY + 1)
+        if len(body) > MAX_BODY or z.unconsumed_tail:
+            raise too_big
     return json.loads(body)
 
 
@@ -532,9 +541,36 @@ def stage(name, text):
 
 def commit(*names):
     """Replace the files staged under these names, back to back, so the addon never
-    loads a Data.lua and a DataExtra.lua from different renders."""
-    for name in names:
-        replace(os.path.join(OUT_DIR, f".{name}.tmp"), os.path.join(OUT_DIR, name))
+    loads a Data.lua and a DataExtra.lua from different renders. If one can't be replaced,
+    the ones already replaced go back to their previous copies (kept as .name.prev, a hard
+    link where the disk allows) and the error is raised."""
+    prev, done = {}, []
+    try:
+        for name in names:
+            dst, keep = os.path.join(OUT_DIR, name), os.path.join(OUT_DIR, f".{name}.prev")
+            if os.path.exists(keep):
+                os.remove(keep)
+            if os.path.exists(dst):
+                try:
+                    os.link(dst, keep)
+                except OSError:
+                    shutil.copy2(dst, keep)
+                prev[dst] = keep
+        for name in names:
+            dst = os.path.join(OUT_DIR, name)
+            replace(os.path.join(OUT_DIR, f".{name}.tmp"), dst)
+            done.append(dst)
+    except OSError:
+        for dst in done:
+            if dst in prev:
+                os.replace(prev.pop(dst), dst)
+        raise
+    finally:
+        for keep in prev.values():
+            try:
+                os.remove(keep)
+            except OSError:
+                pass
 
 
 def render():

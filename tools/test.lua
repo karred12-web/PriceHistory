@@ -417,6 +417,7 @@ for _, fr in ipairs(frames) do if fr.events and fr.events.CHAT_MSG_GUILD then ge
 check(gev ~= nil and gev.events.CHAT_MSG_ADDON and gev.events.CHAT_MSG_WHISPER and gev.events.CHAT_MSG_SAY, "a frame listens to guild chat, whispers, /say and addon messages")
 check(C_ChatInfo.prefix == "PriceHistory", "addon message prefix registered")
 local GU = UI.Guild
+GU.BUDGET = 1000 -- the answer cap gets its own check below; everything here runs within a minute
 -- say: a guild line. claim: another copy's claim (asker = their own question). run: let the claim
 -- wait pass, returning what was sent. Each part uses its own askers, so cooldowns don't overlap.
 local EVENT = "CHAT_MSG_GUILD"
@@ -607,6 +608,38 @@ UI.SetOpt("sayReply", true)
 EVENT = "CHAT_MSG_GUILD"
 GU.Reset()
 
+print("== !ph limits")
+-- However many people ask, at most GU.BUDGET answers go out per GU.BUDGET_SECS.
+EVENT = "CHAT_MSG_WHISPER"
+GU.BUDGET = 3
+local capped = 0
+for i = 1, 6 do capped = capped + #ask("!ph Dreamfoil", "Budget Asker" .. i).sent end
+check(capped == 3, "at most GU.BUDGET answers a minute, however many ask (" .. capped .. " of 6 sent)")
+GU.BUDGET = 1000
+GU.Reset()
+-- Cooldowns that ran out are forgotten, so the tables don't grow with every name that asks.
+local realGetTime, fakeNow = GetTime, 1000
+GetTime = function() return fakeNow end
+for i = 1, 50 do ask("!ph Dreamfoil", "Passer By" .. i) end
+local reqs, askers = GU.Tracked()
+fakeNow = fakeNow + GU.ITEM_COOLDOWN + 1
+ask("!ph Dreamfoil", "Late Asker")
+local reqs2, askers2 = GU.Tracked()
+check(reqs == 50 and askers == 50 and reqs2 == 1 and askers2 == 1, "expired cooldowns are forgotten (" .. reqs .. " -> " .. reqs2 .. ")")
+GetTime = realGetTime
+GU.Reset()
+-- Only digits are an item ID; "inf", "1e999" or "0x10" are searched as names.
+check(GU.Resolve("12360") == "12360", "digits are an item ID")
+check(GU.Resolve("inf") ~= "inf" and GU.Resolve("1e999") ~= "inf" and GU.Resolve("0x10") ~= "16", "inf, 1e999 and 0x10 aren't taken as item IDs")
+check(not (GU.Answer("nan") or ""):find("Item nan", 1, true), "!ph nan doesn't answer for an item called nan")
+-- A "the asker answered" claim counts only from the asker.
+EVENT = "CHAT_MSG_GUILD"
+r = ask("!ph Dreamfoil", "Spoof Victim", function() claim("Spoof Victim", "Dreamfoil", "Spoof Troll", true) end)
+check(#r.sent == 1 and r.sent[1].target == "Spoof Victim", "someone else claiming to be the asker doesn't silence the answer")
+r = ask("!ph Dreamfoil", "Spoof Victim2", function() claim("Spoof Victim2", "Dreamfoil", "Spoof Victim2-TestRealm", true) end)
+check(#r.sent == 0, "the asker's own claim counts with or without a realm")
+GU.Reset()
+
 print("== Flips view")
 SlashCmdList.PRICEHISTORY("flips")
 print("  while analysing:", UI.listPane.empty:GetText())
@@ -632,6 +665,24 @@ tb.pick("all"); UI.RefreshList()
 UI.viewById.flips.actions[1].run(UI.list.items)
 local fl = AUC.lists["Price History flips"]
 print("  shopping list:", fl and (#fl .. " terms, first " .. fl[1]) or "none")
+
+print("== A market pass invalidated mid-run")
+-- The minimum profit changes while a pass runs: the pass starts over instead of keeping the
+-- ideas it found with the old minimum.
+local Mk, mo = ns.Market, ns.GetDB().opts
+local oldMin, baseline = mo.minProfit, #(ns.Market.Ideas() or {})
+Mk.Invalidate()
+Mk.Ideas(function() end)
+mo.minProfit = 1e9
+Mk.Invalidate()
+RunTimers()
+local during = Mk.Ideas() or {}
+check(#during == 0, "a pass invalidated mid-run uses the new settings (" .. #during .. " of " .. baseline .. " ideas at a 100,000g minimum)")
+mo.minProfit = oldMin
+Mk.Invalidate()
+Mk.Ideas(function() end)
+RunTimers()
+check(#(Mk.Ideas() or {}) == baseline, "the same ideas come back with the old minimum (" .. baseline .. ")")
 
 print("== Market view")
 for _, mode in ipairs({ "moves", "up", "down", "value", "supply" }) do

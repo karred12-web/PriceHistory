@@ -8,6 +8,8 @@ and that the real values still came through.
 
 Usage: python tools/test_feed.py      (needs: python -m pip install lupa)
 """
+import gzip
+import io
 import json
 import os
 import sys
@@ -18,6 +20,8 @@ from lupa import lua51
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "feed"))
 import pricefeed as pf  # noqa: E402
+
+REAL_GET_JSON = pf.get_json
 
 FAILS = 0
 
@@ -142,6 +146,32 @@ def main():
         check(stone is not None and stone.spell == 17632 and stone.reagents[7078] == 8 and stone.taught[1] == 13517
               and stone.skill == 275, "a real recipe is unchanged")
 
+        print("== Data.lua and DataExtra.lua are replaced together or not at all")
+        pf.get_json = answers
+        with open(os.path.join(out, "Data.lua"), encoding="utf-8") as f:
+            before = f.read()
+        real_replace = pf.replace
+
+        def stuck(tmp, dst):   # DataExtra.lua can't be replaced (the game or antivirus holds it)
+            if dst.endswith("DataExtra.lua"):
+                raise PermissionError(13, "in use", dst)
+            return real_replace(tmp, dst)
+        pf.replace = stuck
+        pf.time.sleep(1.1)     # a new ts, so a replaced Data.lua would differ
+        try:
+            pf.render()
+            check(False, "render() reports the file it couldn't replace")
+        except PermissionError:
+            check(True, "render() reports the file it couldn't replace")
+        finally:
+            pf.replace = real_replace
+        with open(os.path.join(out, "Data.lua"), encoding="utf-8") as f:
+            check(f.read() == before, "Data.lua went back to the copy that matches DataExtra.lua")
+        check(not [n for n in os.listdir(out) if n.endswith(".prev")], "no .prev copies left behind")
+        pf.render()
+        with open(os.path.join(out, "Data.lua"), encoding="utf-8") as f:
+            check(f.read() != before, "the next render replaces both")
+
         print("== A house id that isn't a number")
 
         def bad_houses(path):
@@ -155,6 +185,35 @@ def main():
             check(False, "house_set() refuses it")
         except pf.FeedError:
             check(True, "house_set() refuses it")
+
+    print("== Answers too big to read")
+
+    class Response(io.BytesIO):
+        def __init__(self, body, gz):
+            super().__init__(body)
+            self.headers = {"Content-Encoding": "gzip"} if gz else {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.close()
+    pf.get_json, real_urlopen, real_max = REAL_GET_JSON, pf.urllib.request.urlopen, pf.MAX_BODY
+    pf.MAX_BODY = 10_000
+    try:
+        cases = (("a normal zipped answer", gzip.compress(json.dumps({"ok": 1}).encode()), True, True),
+                 ("an answer over the limit", b'{"x":"' + b"a" * 20_000 + b'"}', False, False),
+                 ("a small download that unzips past the limit",
+                  gzip.compress(b'{"x":"' + b"a" * 5_000_000 + b'"}'), True, False))
+        for what, body, gz, ok in cases:
+            pf.urllib.request.urlopen = lambda req, timeout=None, b=body, g=gz: Response(b, g)
+            try:
+                got = pf.get_json("/items?x=1")
+                check(ok and got == {"ok": 1}, f"{what} is {'read' if ok else 'refused'} ({len(body)} bytes)")
+            except pf.FeedError:
+                check(not ok, f"{what} is {'read' if ok else 'refused'} ({len(body)} bytes)")
+    finally:
+        pf.urllib.request.urlopen, pf.MAX_BODY = real_urlopen, real_max
 
     if FAILS:
         print(f"{FAILS} check(s) failed")
