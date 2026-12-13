@@ -25,7 +25,7 @@ end
 ns.Fire = Fire
 local D = PriceHistory_Data or { base = 0, n = 0, d = {}, names = {} }
 PriceHistory_Data = nil
--- Credit line from the homeserver price feed (Umbral Market requires it wherever its prices show).
+-- Credit line from the price feed (Umbral Market requires it wherever its prices show).
 local CREDIT = type(D.src) == "string" and D.src or nil
 
 -- Auctionator numbers days from local midnight on 2020-01-01; match it exactly.
@@ -130,7 +130,7 @@ local function KeyID(key)
 end
 
 -- Data sources ---------------------------------------------------------------
--- "external": the homeserver's Umbral Market feed in Data.lua, with Auctionator filling
+-- "external": the feed app's Umbral Market data in Data.lua, with Auctionator filling
 -- days the feed doesn't have. "auctionator": only your own scans and archive.
 -- Sources are never mixed within a day, so one source's odd listing can't leak into another's.
 local HAS_FEED = CREDIT ~= nil

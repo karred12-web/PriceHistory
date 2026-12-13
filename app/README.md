@@ -1,6 +1,6 @@
 # PriceHistory Feed (Windows app)
 
-Keeps the Price History addon's `Data.lua` and `DataExtra.lua` current from your PC, and installs, updates and uninstalls the addon itself. It runs the same engine as the homeserver (`feed/pricefeed.py`). It checks Umbral Market every 5 minutes, and every minute while a scan is due (see `feed/README.md`). When a new hourly scan is out, it fetches the scan into a local SQLite database and writes both Lua files straight into the addon folder. `/reload` in game to load them.
+Keeps the Price History addon's `Data.lua` and `DataExtra.lua` current from your PC, and installs, updates and uninstalls the addon itself. Its engine is `feed/pricefeed.py`. It checks Umbral Market every 5 minutes, and every minute while a scan is due (see `feed/README.md`). When a new hourly scan is out, it fetches the scan into a local SQLite database and writes both Lua files straight into the addon folder. `/reload` in game to load them.
 
 ```
 Umbral Market API ◄─(check 1-5 min)────── PriceHistoryFeed.exe (tray)
@@ -52,7 +52,7 @@ The window has five pages:
 
 The tray menu keeps the quick actions: open the window, the status, **Check for new prices now**, install an addon or app update when there's one, turn off the homeserver sync, **Settings**, **Data by Umbral Market** and **Quit**.
 
-Run only one feed at a time: the app or the homeserver plus its sync task. Two feeds double the requests to Umbral.
+The app is the only feed; the old homeserver feed is retired. If the old sync task is still scheduled, turn it off: two feeds double the requests to Umbral.
 
 ## Addon updates from GitHub
 

@@ -14,13 +14,13 @@ history outlives Umbral's 90-day window, and renders two Lua files for the addon
 
 Standard library only. Usage:
     pricefeed.py poll      # cheap check of /houses; fetch + render only when Umbral
-                           # has published a newer scan (what the timer calls)
+                           # has published a newer scan (what the app calls)
     pricefeed.py fetch     # fetch everything now
     pricefeed.py render    # write the Lua files and status.json from the DB
     pricefeed.py run       # fetch, then render, unconditionally
 
-Settings come from environment variables (see pricefeed.env), or from configure()
-when another program (the Windows tray app in app/) imports this module.
+Settings come from configure(), which the Windows tray app in app/ calls when it imports
+this module, or from the PF_* environment variables when it runs on its own.
 """
 import datetime
 import gzip
@@ -51,7 +51,7 @@ VD_DAYS = int(os.environ.get("PF_VD_DAYS", "30"))                # days of varia
 EXTRA_SKIP = {p.strip() for p in os.environ.get("PF_EXTRA_SKIP", "").split(",") if p.strip()}
 OTHER_HISTORY_EVERY = 3 * 3600   # daily history of the non-main houses changes slowly
 RECIPES_EVERY = 86400
-PC_SYNC_SECS = int(os.environ.get("PF_SYNC_SECS", "120"))  # how often Sync-PriceFeed.ps1 checks status.json
+PC_SYNC_SECS = int(os.environ.get("PF_SYNC_SECS", "0"))  # extra delay for a copy step; 0 when writing straight into the addon
 EVERY = 3600                     # Blizzard publishes each house hourly
 # How often poll() really asks /houses. The timer (and the tray app) call it every minute.
 SLOW_POLL = 300    # while no scan is due
