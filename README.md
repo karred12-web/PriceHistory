@@ -25,7 +25,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 **Item page** (the right pane)
 - Header with the price, change against the 14-day median, data source and time, a Watch star and a Search AH button at the auction house.
 - **Overview:** the chart, a stats strip (now, median, low, high, listed, data points) and an advice bar with the verdict and the auction house prices: post at, buy under, the usual price and what a vendor pays.
-- **Chart:** 48H, 7D, 30D, 90D, 1Y and All ranges; the market price as a line (or bars), cheapest buyouts as ticks, the period median, the other auction houses as coloured lines and units listed as a volume strip. Hover any day or hour for the details.
+- **Chart:** 12H, 24H and 48H hourly ranges, and 7D, 30D, 90D, 1Y and All daily ranges; the market price as a line (or bars), cheapest buyouts as ticks, the period median, the other auction houses as coloured lines and units listed as a volume strip. Hover any day or hour for the details. Hourly ranges show hours the feed didn't scan as gaps.
 - **Market tab:** category, liquidity and demand with the reasons, who uses the item, TSM sales, every auction house's price and listings, and the full flip analysis.
 - **Crafting tab:** the best recipe that makes the item with each reagent's cost, and the recipes that use it.
 
@@ -39,7 +39,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 **Deal finding**
 - **Flips:** buy below the usual price, repost just under it. Every idea shows the price to buy at or under, the repost price and the profit after the auction house cut.
 - **Cross-house flips** between your auction house and the neutral one (Blackwater), only where the neutral house visibly trades the item.
-- **Vendor flips:** items listed below what a vendor pays for them.
+- **Vendor flips:** items listed below what a vendor pays for them (the item's sell price from the game).
 - **Crafting margins:** profitable recipes ranked by profit and liquidity, filtered to your professions at your skill. Hovering a recipe shows the cost of every reagent.
 - **Latest:** a snapshot of the newest scan, sorted by biggest move, highest value or most units listed.
 
@@ -52,7 +52,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 
 **Auction house and feed**
 - The item you pick in Auctionator's Selling, Buying or Shopping views opens in Price History.
-- Item tooltips show the current price with its source and time, for example "Umbral · today 23:00". They also show the 14-day median, sales rate, other houses' prices and a flip hint.
+- Item tooltips show the price now with its source and time (for example "Umbral · today 23:00") and how it compares with the usual (14-day median) price, then supply (units listed and sold per day), other houses' prices and one flip or usage hint.
 - The header shows a countdown to the next feed update and a reload button that turns gold when new data is probably waiting.
 - A long-term archive keeps Auctionator's daily prices after Auctionator prunes them. It keeps daily points for 120 days, then one point per week.
 
@@ -119,7 +119,7 @@ The list filters are dropdowns above each list:
 - **Cross-house:**
   - **Buying on the neutral house and selling on yours** uses your house's fair price.
   - **Selling on the neutral house** pays its 15% cut. It's only suggested when the item was listed there on at least 7 of the last 14 days, has at least 3 auctions up now, and its quantity dropped on at least 3 of the last 7 days. The target is the median cheapest buyout there.
-- **Crafting:** reagents cost their current market price. For vendor-sold reagents, the addon estimates the vendor price as 4× what a vendor pays for the item and uses that when it's cheaper. A craft must make your minimum profit, a 10% return and your liquidity floor.
+- **Crafting:** reagents cost their current market price, or a merchant's price when that's cheaper. Merchant prices come from Auctionator, which records them when you open a vendor. A reagent that isn't on the auction house is estimated at 4× what a vendor pays for it. A craft must make your minimum profit, a 10% return and your liquidity floor.
 
 ## Data sources
 

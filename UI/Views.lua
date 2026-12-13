@@ -90,7 +90,7 @@ function UI.CraftTip(tt, c)
   local rn = c.recipe.recipe and ns.NameOf(tostring(c.recipe.recipe))
   if rn and not rn:find("^Item %d+$") then tt:AddLine("Learned from " .. rn, 0.6, 0.6, 0.6, true) end
   if not c.mine then tt:AddLine("Not in your professions at your skill.", 0.6, 0.6, 0.6) end
-  if c.est then tt:AddLine("(vendor) = estimated vendor price.", 0.5, 0.5, 0.5) end
+  if c.est then tt:AddLine("(vendor) = bought from a vendor.", 0.5, 0.5, 0.5) end
 end
 
 -- Watchlist -------------------------------------------------------------------------
@@ -327,7 +327,7 @@ UI.RegisterView({
     if c and c.qty and c.qty > 0 then
       tt:AddDoubleLine("Craft for (" .. ns.Extra.ProfName(c.prof) .. ")", ns.Money(c.cost / c.qty) .. " each" .. (c.est and " *" or ""), 0.6, 0.8, 1, 0.6, 0.8, 1)
     end
-    if l.est then tt:AddLine("(vendor) = estimated vendor price.", 0.5, 0.5, 0.5) end
+    if l.est then tt:AddLine("(vendor) = bought from a vendor.", 0.5, 0.5, 0.5) end
     if ns.UseFeed() then tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5) end
   end,
   actions = {
