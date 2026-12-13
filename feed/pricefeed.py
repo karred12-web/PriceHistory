@@ -170,7 +170,10 @@ def house_set():
         if s["set"] == SET:
             updated = int(s.get("updated") or 0)
             stored = int((s.get("scanned") or {}).get(FACTION) or 0)
-            return {f: s["houses"][f] for f in FACTIONS}, s["label"], updated, stored
+            houses = {f: whole(s["houses"][f], None) for f in FACTIONS}
+            if None in houses.values():
+                raise FeedError(f"Umbral sent a house id that isn't a number: {s['houses']}")
+            return houses, s["label"], updated, stored
     raise FeedError(f"set {SET} not found in region {REGION}")
 
 
@@ -439,12 +442,44 @@ def run():
 
 
 # --- rendering ---------------------------------------------------------------
+# The Lua files are code the game runs, and everything in them comes from Umbral's answers. So
+# nothing reaches them as written: strings go through lua_str, numbers through num/whole (anything
+# that isn't a finite number becomes empty or 0, or the row is left out), and the few bare tokens
+# (bonus keys, icon file names) must match TOKEN or ICON.
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+TOKEN = re.compile(r"[0-9A-Za-z_.:\-]+")
+ICON = re.compile(r"[0-9A-Za-z_.\- ]+")   # a few of Umbral's icon names have spaces
+
+
 def lua_str(s):
-    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+    """A Lua string literal. Control characters (a carriage return ends a Lua string with an
+    error, which would cost the whole file) become spaces."""
+    return '"' + CONTROL.sub(" ", str(s)).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def number(v):
+    """v when it is a finite int or float, else None (strings, booleans, lists, NaN...)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        return None
+    return v
+
+
+def whole(v, default=0):
+    """v as an int (floats truncated), or default when it isn't a number."""
+    n = number(v)
+    return int(n) if n is not None else default
+
+
+def token(v, pattern=TOKEN):
+    """v when it is a plain token (digits, letters, _ . : -), else ''."""
+    return v if isinstance(v, str) and pattern.fullmatch(v) else ""
 
 
 def num(v):
-    """Compact number for comma lists: ints as is, floats to 3 decimals, None as empty."""
+    """Compact number for comma lists: ints as is, floats to 3 decimals, anything else empty."""
+    v = number(v)
     if v is None:
         return ""
     if isinstance(v, float):
@@ -458,17 +493,20 @@ def daily_series(con, house, base, n):
     for item, day, minp, mkt, qty, med in con.execute(
             "SELECT item, day, minp, mkt, qty, med FROM price WHERE house=? AND day>=? ORDER BY item",
             (house, base)):
+        item, day, minp = whole(item, None), whole(day, None), whole(minp)
+        if item is None or day is None:
+            continue
         s = series.get(item)
         if s is None:
             s = series[item] = ([0] * n, [0] * n, [0] * n, [0] * n)
         i = day - base
         if 0 <= i < n:
-            s[0][i], s[1][i], s[2][i], s[3][i] = minp, max(mkt or 0, minp), qty or 0, max(med or 0, minp)
+            s[0][i], s[1][i], s[2][i], s[3][i] = minp, max(whole(mkt), minp), whole(qty), max(whole(med), minp)
     return series
 
 
 def series_line(key, s):
-    return f'[{key}]="' + ";".join(",".join(map(str, part)) for part in s) + '",'
+    return f'[{int(key)}]="' + ";".join(",".join(str(whole(v)) for v in part) for part in s) + '",'
 
 
 def replace(tmp, dst):
@@ -502,12 +540,13 @@ def commit(*names):
 def render():
     con = db()
     main = int(meta_get(con, "house", 0))
-    houses = json.loads(meta_get(con, "houses", "{}"))
+    houses = {f: whole(h, None) for f, h in json.loads(meta_get(con, "houses", "{}")).items() if f in FACTIONS}
+    houses = {f: h for f, h in houses.items() if h is not None}
     set_label = meta_get(con, "set_label", "")
-    last = con.execute("SELECT MAX(day) FROM price WHERE house=?", (main,)).fetchone()[0]
+    last = whole(con.execute("SELECT MAX(day) FROM price WHERE house=?", (main,)).fetchone()[0], None)
     if last is None:
         raise FeedError("no data yet, run fetch first")
-    first = con.execute("SELECT MIN(day) FROM price WHERE house=?", (main,)).fetchone()[0]
+    first = whole(con.execute("SELECT MIN(day) FROM price WHERE house=?", (main,)).fetchone()[0], last)
     base = max(first, last - KEEP_DAYS + 1)
     n = last - base + 1
     names = dict(con.execute("SELECT id, name FROM item"))
@@ -565,6 +604,9 @@ def render():
         x.append(f"[{h}]={{")
         for item, bkey, minp, mkt, med, qty, nn, chg in con.execute(
                 "SELECT item, bkey, minp, mkt, med, qty, n, chg24 FROM latest WHERE house=? ORDER BY item, bkey", (h,)):
+            item = whole(item, None)
+            if item is None or (bkey and not token(bkey)):
+                continue
             key = f'["{item}:{bkey}"]' if bkey else f"[{item}]"
             x.append(f'{key}="{num(minp)},{num(mkt)},{num(med)},{num(qty)},{num(nn)},{num(chg)}",')
         x.append("},")
@@ -579,7 +621,7 @@ def render():
     x.append("info={")
     for iid, q, ilvl, req, cls, sub, inv, icon in con.execute(
             "SELECT id, q, ilvl, req, cls, sub, inv, icon FROM item WHERE q IS NOT NULL ORDER BY id"):
-        x.append(f'[{iid}]="{num(q)},{num(ilvl)},{num(req)},{num(cls)},{num(sub)},{num(inv)},{icon or ""}",')
+        x.append(f'[{iid}]="{num(q)},{num(ilvl)},{num(req)},{num(cls)},{num(sub)},{num(inv)},{token(icon, ICON)}",')
     x.append("},")
     # Item names not in Data.lua (items listed only in the other houses).
     sec["names"] = len(x)
@@ -607,7 +649,7 @@ def render():
             "SELECT DISTINCT hour FROM snap WHERE house=? AND hour>=?", (main, hbase)))
         x.append(f"hourly={{house={main},base={hbase},step=3600,n={hn},scans={len(hours)},"
                  f'hours="{",".join(str((h - hbase) // 3600) for h in hours)}",')
-        fill = {item: (h - hbase) // 3600 for item, h in con.execute(
+        fill = {whole(item): (whole(h) - hbase) // 3600 for item, h in con.execute(
             "SELECT item, hour FROM hfill_at WHERE house=? AND hour>=?", (main, hbase))}
         if fill:
             x.append("fill={" + ",".join(f"[{i}]={v}" for i, v in sorted(fill.items())) + "},")
@@ -616,11 +658,13 @@ def render():
             for item, hour, mkt, qty, minp in con.execute(
                     f"SELECT item, hour, mkt, qty, minp FROM {table} WHERE house=? AND hour>=? AND hour<=?",
                     (main, hbase, hlast)):
+                item, i = whole(item, None), (whole(hour) - hbase) // 3600
+                if item is None or not 0 <= i < hn:
+                    continue
                 s = hs.get(item)
                 if s is None:
                     s = hs[item] = ([0] * hn, [0] * hn, [0] * hn)
-                i = (hour - hbase) // 3600
-                s[0][i], s[1][i], s[2][i] = mkt or 0, qty or 0, minp or 0
+                s[0][i], s[1][i], s[2][i] = whole(mkt), whole(qty), whole(minp)
         x += [series_line(item, hs[item]) for item in sorted(hs)]
         x.append("},")
     # Daily variant values of the main house, from our hourly scans, last VD_DAYS days.
@@ -633,23 +677,31 @@ def render():
     for item, bkey, day, minp, ms, qs, sc in con.execute(
             "SELECT item, bkey, day, minp, mkt_sum, qty_sum, scans FROM vday WHERE house=? AND day>? "
             "ORDER BY item, bkey, day", (main, last - VD_DAYS)):
-        vs.setdefault(f"{item}:{bkey}", []).append(f"{day}:{minp}:{max(round(ms / sc), minp)}:{round(qs / sc)}")
+        item, day, minp, sc = whole(item, None), whole(day, None), whole(minp), max(whole(sc), 1)
+        if item is None or day is None or not token(bkey):
+            continue
+        vs.setdefault(f"{item}:{bkey}", []).append(
+            f"{day}:{minp}:{max(round(whole(ms) / sc), minp)}:{round(whole(qs) / sc)}")
     x += [f'[{lua_str(k)}]="{",".join(v)}",' for k, v in sorted(vs.items())]
     x.append("},")
     # Recipes of every profession.
     rj = json.loads(meta_get(con, "recipes_json", '{"recipes":[],"professions":{}}'))
     sec["recipes"] = len(x)
-    x.append("professions={" + ",".join(f"[{lua_str(k)}]={lua_str(v)}" for k, v in rj["professions"].items()) + "},")
+    profs = rj.get("professions") if isinstance(rj.get("professions"), dict) else {}
+    x.append("professions={" + ",".join(f"[{lua_str(k)}]={lua_str(v)}" for k, v in profs.items()) + "},")
     x.append("recipes={")
-    for r in rj["recipes"]:
-        reag = ",".join(f"[{a}]={b}" for a, b in r.get("reagents") or [])
-        taught = ",".join(str(t) for t in r.get("taught_by") or [])
+    for r in rj.get("recipes") if isinstance(rj.get("recipes"), list) else []:
+        if not isinstance(r, dict):
+            continue
+        pairs = [p for p in (r.get("reagents") or []) if isinstance(p, (list, tuple)) and len(p) == 2]
+        reag = ",".join(f"[{whole(a)}]={num(b)}" for a, b in pairs if whole(a, None) is not None and num(b))
+        taught = ",".join(str(whole(t)) for t in (r.get("taught_by") or []) if whole(t, None) is not None)
         fields = [f"name={lua_str(r.get('name') or '')}", f"prof={lua_str(r.get('profession') or '')}",
                   f"reagents={{{reag}}}", f"taught={{{taught}}}"]
         for k, lk in (("recipe", "recipe"), ("spell", "spell"), ("product", "product"), ("qty", "qty"),
                       ("skill", "skill"), ("yellow", "yellow"), ("grey", "grey")):
-            if r.get(k) is not None:
-                fields.append(f"{lk}={r[k]}")
+            if num(r.get(k)):
+                fields.append(f"{lk}={num(r[k])}")
         x.append("{" + ",".join(fields) + "},")
     x.append("},")
     sec["end"] = len(x)

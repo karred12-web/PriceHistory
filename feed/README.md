@@ -24,6 +24,8 @@ New prices usually reach the addon folder 1 to 2 min after Umbral stores them, a
 
 ## Data.lua format
 
+Both files are Lua code the game runs, so `render()` writes nothing from Umbral's answers as given: strings go through `lua_str` (escaped, control characters made spaces), numbers through `num` or `whole` (anything that isn't a finite number becomes empty or 0, or the row is dropped), and bonus keys and icon names must be plain tokens. House ids that aren't numbers stop the fetch. `tools/test_feed.py` checks this with hostile answers.
+
 The addon reads all four fields (older two-field files still work):
 
 - `base`, `n`: day numbers counted from 2020-01-01, the same numbering Auctionator uses.

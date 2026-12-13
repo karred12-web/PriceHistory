@@ -156,6 +156,7 @@ Umbral Market's data is free on two conditions: credit "Data by Umbral Market" w
 | `feed/` | The price feed engine the app runs. See `feed/README.md` |
 | `tools/gen_utility.py`, `tools/bis_raw.txt` | Rebuild `Utility.lua` from the raw pre-BiS lists |
 | `tools/test.lua`, `tools/test.py` | Headless Lua 5.1 test with a mocked WoW API, and its local runner |
+| `tools/test_feed.py` | Feed rendering test: hostile Umbral answers must render to Lua files that load and run nothing |
 | `AGENTS.md` | How to work on this project, including with AI agents |
 
 ## Development

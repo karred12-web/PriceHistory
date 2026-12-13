@@ -21,7 +21,7 @@ if not getattr(sys, "frozen", False):
 import pricefeed  # noqa: E402
 
 APP = "PriceHistory Feed"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 APP_ID = "PriceHistoryFeed"            # data folder, Run value, mutex and event names
 INNO_APP_ID = "{6F0B7C52-2D4E-4F7B-9B8E-3C1A5E7D9F21}"   # installer.iss AppId (uninstall entry)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
