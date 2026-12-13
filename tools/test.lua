@@ -278,7 +278,59 @@ for _, x in ipairs({ cv.to, cv.to - 1 }) do
 end
 ov.chart.hit.mouse = false
 check(GameTooltip.lines[1] and true, "hourly hover fills the tooltip")
+
+-- Hours without hourly data (the PC was off): backfilled items have real points there, the
+-- rest take the day's value as dimmed estimates that stay out of the stats.
+for _, id in ipairs({ 13463, 13468 }) do
+  local _, m = ns.Extra.Hourly(id)
+  local sp, vw = UI.ChartSpec(tostring(id), "48H")
+  local nEst, estOk, missing = 0, true, 0
+  for _, e in ipairs(sp.points or {}) do
+    if e.est then
+      nEst = nEst + 1
+      if m.Known(e.x) or not (e.price > 0) then estOk = false end
+    end
+  end
+  for _, e in ipairs(vw) do if e.est then estOk = false end end
+  for x = sp.from or 0, sp.to or -1 do if not m.Known(x) then missing = missing + 1 end end
+  print(string.format("  %s: backfilled up to %s, %d hours without hourly data, %d daily estimates, %d real points, stats count %s",
+    ns.NameOf(tostring(id)), tostring(m.known), missing, nEst, #vw, tostring(sp.countText)))
+  check(estOk, ns.NameOf(tostring(id)) .. ": estimates only in hours without hourly data, none in the stats")
+  check(missing == 0 or nEst > 0, ns.NameOf(tostring(id)) .. ": hours without hourly data are filled from the daily values")
+  if nEst > 0 then
+    ov.chart:SetData(sp)
+    local cv = ov.chart.view
+    for _, e in ipairs(sp.points) do
+      if e.est then
+        ov.chart.hit.mouse, ov.chart.hover, GameTooltip.lines = true, nil, {}
+        CURSOR_X = (e.x - cv.from) * cv.bw + cv.bw / 2
+        ov.chart.hit.scripts.OnUpdate(ov.chart.hit)
+        ov.chart.hit.mouse = false
+        print("  hover hour " .. e.x .. " (daily estimate):")
+        tip()
+        check(GameTooltip.lines[2] and GameTooltip.lines[2]:find("Day's market price") ~= nil, "an estimated hour says it shows the day's price")
+        break
+      end
+    end
+  end
 end
+end
+
+print("== Hourly backfill list")
+-- At logout the addon saves the items whose missed hours the feed app backfills.
+local hdb = ns.GetDB()
+local oldWatch, oldRecent = hdb.watch, hdb.recent
+hdb.watch = { ["13468"] = true, ["13463"] = true }
+hdb.recent = { "13463", "gr:12345:7", "12345:12718", "2589" }
+ns.Extra.SaveHourlyWant()
+print("  hourlyWant:", hdb.hourlyWant)
+check(hdb.hourlyWant and hdb.hourlyWant:match("^13463,13468,2589") ~= nil, "watchlist, then recent base items, no variants or repeats")
+hdb.recent = {}
+for i = 1, 100 do hdb.recent[i] = tostring(1000 + i) end
+ns.Extra.SaveHourlyWant()
+local nWant = select(2, hdb.hourlyWant:gsub("%d+", ""))
+check(nWant == 60, "at most 60 items (" .. nWant .. ")")
+hdb.watch, hdb.recent, hdb.hourlyWant = oldWatch, oldRecent, nil
 for _, b in ipairs(ov.ranges.buttons) do if b.value == "30D" then b.scripts.OnClick(b) end end
 
 print("== Vendor prices")

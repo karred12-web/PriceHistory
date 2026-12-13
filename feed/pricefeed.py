@@ -12,6 +12,10 @@ history outlives Umbral's 90-day window, and renders two Lua files for the addon
                  variants, item info, TSM sales values, hourly series of the main
                  house (built from Umbral's hourly scans), and all recipes.
 
+Hours the feed did not scan itself (the PC was off) are backfilled from Umbral's hourly
+history for the few items the addon asks for (watchlist, recent items, top flips), one
+request per item; the addon draws the day's value for the rest.
+
 Standard library only. Usage:
     pricefeed.py poll      # cheap check of /houses; fetch + render only when Umbral
                            # has published a newer scan (what the app calls)
@@ -23,9 +27,11 @@ Settings come from configure(), which the Windows tray app in app/ calls when it
 this module, or from the PF_* environment variables when it runs on its own.
 """
 import datetime
+import glob
 import gzip
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -44,6 +50,12 @@ STATUS_DIR = os.environ.get("PF_STATUS_DIR", "") or OUT_DIR    # where status.js
 KEEP_DAYS = int(os.environ.get("PF_KEEP_DAYS", "120"))          # days of daily history in the Lua files
 HOURLY_HOURS = int(os.environ.get("PF_HOURLY_HOURS", "48"))     # hours of hourly series in DataExtra.lua
 SNAP_KEEP_DAYS = int(os.environ.get("PF_SNAP_KEEP_DAYS", "14"))  # hourly scans kept in the DB
+BACKFILL_MAX = int(os.environ.get("PF_BACKFILL_MAX", "60"))     # items backfilled per pass (one request each)
+BACKFILL_PAUSE = 0.4                                             # seconds between those requests
+# Items whose missing hours are backfilled: the addon's PriceHistoryDB.hourlyWant in these
+# SavedVariables files (None: every account under the game folder OUT_DIR is in), plus PF_WANT.
+SV_FILES = None
+WANT = [int(v) for v in os.environ.get("PF_WANT", "").split(",") if v.strip().isdigit()]
 VDAY_KEEP_DAYS = int(os.environ.get("PF_VDAY_KEEP_DAYS", "120"))  # daily variant values kept in the DB
 VD_DAYS = int(os.environ.get("PF_VD_DAYS", "30"))                # days of variant values in DataExtra.lua
 # DataExtra.lua sections to leave out, comma separated: hd, snap, sfx, info, names, tsm, hourly,
@@ -121,6 +133,13 @@ def db():
             house INTEGER, day INTEGER, item INTEGER, bkey TEXT,
             minp INTEGER, mkt_sum INTEGER, qty_sum INTEGER, scans INTEGER,
             PRIMARY KEY (house, day, item, bkey)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS hfill (          -- hourly points from Umbral's per-item history,
+            house INTEGER, hour INTEGER, item INTEGER,  -- for hours the feed didn't scan itself
+            minp INTEGER, mkt INTEGER, med INTEGER, qty INTEGER,
+            PRIMARY KEY (house, hour, item)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS hfill_at (       -- newest scan hour each item's backfill covers
+            house INTEGER, item INTEGER, hour INTEGER,
+            PRIMARY KEY (house, item)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sfx (bkey TEXT PRIMARY KEY, sfx TEXT);
         CREATE TABLE IF NOT EXISTS tsm (id INTEGER PRIMARY KEY, spd REAL, rate REAL, avg INTEGER);
     """)
@@ -236,7 +255,91 @@ def prune(con):
     now = int(time.time())
     with con:
         con.execute("DELETE FROM snap WHERE hour < ?", (now - SNAP_KEEP_DAYS * 86400,))
+        con.execute("DELETE FROM hfill WHERE hour < ?", (now - SNAP_KEEP_DAYS * 86400,))
         con.execute("DELETE FROM vday WHERE day < ?", ((now - EPOCH_2020) // 86400 - VDAY_KEEP_DAYS,))
+
+
+def sv_files():
+    """The addon's SavedVariables files: SV_FILES, or every account's under the game folder
+    (OUT_DIR is .../_forever_/Interface/AddOns/PriceHistory)."""
+    if SV_FILES is not None:
+        return list(SV_FILES)
+    game = os.path.normpath(os.path.join(OUT_DIR, "..", "..", ".."))
+    return glob.glob(os.path.join(game, "WTF", "Account", "*", "SavedVariables", "PriceHistory.lua"))
+
+
+def wanted_items():
+    """Item ids to backfill, in the addon's order (it writes PriceHistoryDB.hourlyWant as
+    "id,id,..." at logout), then PF_WANT; at most BACKFILL_MAX."""
+    out = []
+    for path in sv_files():
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                m = re.search(r'\["hourlyWant"\]\s*=\s*"([0-9,]*)"', f.read())
+        except OSError:
+            continue
+        if m:
+            out += [int(v) for v in m.group(1).split(",") if v]
+    out += WANT
+    seen = set()
+    return [i for i in out if not (i in seen or seen.add(i))][:BACKFILL_MAX]
+
+
+def backfill():
+    """Fill the hours of the hourly window the feed didn't scan (the PC was off) from Umbral's
+    per-item hourly history, for wanted_items() only: Umbral serves past hours one item per
+    request and asks for whole-house requests, so this stays a few dozen calls after a gap.
+    An item is fetched again only when a newer hour is missing than its last backfill covered.
+    Returns the number of items fetched."""
+    con = db()
+    main = int(meta_get(con, "house", 0))
+    hlast = con.execute("SELECT MAX(hour) FROM snap WHERE house=?", (main,)).fetchone()[0]
+    if not (main and hlast):
+        con.close()
+        return 0
+    hbase = hlast - (HOURLY_HOURS - 1) * 3600
+    own = {h for (h,) in con.execute("SELECT DISTINCT hour FROM snap WHERE house=? AND hour>=?", (main, hbase))}
+    missing = [h for h in range(hbase, hlast, 3600) if h not in own]
+    if not missing:
+        con.close()
+        return 0
+    done = dict(con.execute("SELECT item, hour FROM hfill_at WHERE house=?", (main,)))
+    todo = [i for i in wanted_items() if done.get(i, 0) < missing[-1]]
+    got = 0
+    for k, item in enumerate(todo):
+        if k:
+            time.sleep(BACKFILL_PAUSE)
+        try:
+            h = get_json(f"/history/{item}?region={REGION}&house={main}&period=7d")
+        except Exception as e:  # network trouble or the rate limit: try again after the next scan
+            log(f"backfill: stopped at item {item} ({e})")
+            break
+        F = {name: i for i, name in enumerate(h.get("fields") or [])}
+        rows = []
+        if h.get("res") == "1h" and all(f in F for f in ("ts", "minp", "mkt", "med", "qty")):
+            for p in h.get("points") or []:
+                if p[F["minp"]]:
+                    rows.append((main, p[F["ts"]] - p[F["ts"]] % 3600, item,
+                                 p[F["minp"]], p[F["mkt"]], p[F["med"]], p[F["qty"]]))
+        with con:
+            con.executemany("INSERT OR REPLACE INTO hfill VALUES (?,?,?,?,?,?,?)", rows)
+            con.execute("INSERT OR REPLACE INTO hfill_at VALUES (?,?,?)", (main, item, hlast))
+        got += 1
+    con.close()
+    if todo:
+        log(f"backfill: {got} of {len(todo)} items, {len(missing)} hours the feed didn't scan")
+    return got
+
+
+def backfill_and_render(status):
+    """After a render: backfill missing hours and render again if anything came in. A failure
+    here never costs the fresh prices just written."""
+    try:
+        if backfill():
+            return render()
+    except Exception as e:
+        log(f"backfill failed: {e}")
+    return status
 
 
 def hhmm(ts):
@@ -295,7 +398,7 @@ def poll(now_ok=False):
         if behind:
             log(f"new scan {hhmm(hs[2])} announced, some answers still at {hhmm(got)}; retrying in {RETRY_POLL // 60} min")
         if got > seen:
-            status = render()
+            status = backfill_and_render(render())
             seen = got
     con = db()
     with con:
@@ -327,7 +430,7 @@ def next_check():
 def run():
     """Fetch everything and render, unconditionally. Returns render()'s status."""
     got = fetch(force_all=True)
-    status = render()
+    status = backfill_and_render(render())
     con = db()
     with con:
         meta_set(con, "rendered_scan", got)
@@ -489,23 +592,35 @@ def render():
     for iid, spd, rate, avg in con.execute("SELECT id, spd, rate, avg FROM tsm ORDER BY id"):
         x.append(f'[{iid}]="{num(spd)},{num(rate)},{num(avg)}",')
     x.append("},")
-    # Hourly series of the main house, from Umbral's hourly scans, last HOURLY_HOURS hours.
-    # Per item "mkt;qty;minp", one value per hour from hbase, 0 = not listed / no scan that hour.
-    hlast, hfirst = con.execute("SELECT MAX(hour), MIN(hour) FROM snap WHERE house=?", (main,)).fetchone()
+    # Hourly series of the main house, last HOURLY_HOURS hours up to our newest scan: our own
+    # hourly scans, and for the hours we didn't scan, Umbral's per-item history where backfill()
+    # fetched it. Per item "mkt;qty;minp", one value per hour from hbase, 0 = not listed / no data.
+    # hours: indexes of the hours we scanned (every item known); fill[item]: the item is known
+    # up to that index from its backfill. The addon fills other hours from the daily values.
+    hlast = con.execute("SELECT MAX(hour) FROM snap WHERE house=?", (main,)).fetchone()[0]
     hs = {}
     sec["hourly"] = len(x)
     if hlast:
-        hbase = max(hlast - (HOURLY_HOURS - 1) * 3600, hfirst)
-        hn = (hlast - hbase) // 3600 + 1
-        hours = [h for (h,) in con.execute("SELECT DISTINCT hour FROM snap WHERE house=? AND hour>=?", (main, hbase))]
-        x.append(f"hourly={{house={main},base={hbase},step=3600,n={hn},scans={len(hours)},")
-        for item, hour, mkt, qty, minp in con.execute(
-                "SELECT item, hour, mkt, qty, minp FROM snap WHERE house=? AND hour>=? ORDER BY item", (main, hbase)):
-            s = hs.get(item)
-            if s is None:
-                s = hs[item] = ([0] * hn, [0] * hn, [0] * hn)
-            i = (hour - hbase) // 3600
-            s[0][i], s[1][i], s[2][i] = mkt or 0, qty or 0, minp or 0
+        hbase = hlast - (HOURLY_HOURS - 1) * 3600
+        hn = HOURLY_HOURS
+        hours = sorted(h for (h,) in con.execute(
+            "SELECT DISTINCT hour FROM snap WHERE house=? AND hour>=?", (main, hbase)))
+        x.append(f"hourly={{house={main},base={hbase},step=3600,n={hn},scans={len(hours)},"
+                 f'hours="{",".join(str((h - hbase) // 3600) for h in hours)}",')
+        fill = {item: (h - hbase) // 3600 for item, h in con.execute(
+            "SELECT item, hour FROM hfill_at WHERE house=? AND hour>=?", (main, hbase))}
+        if fill:
+            x.append("fill={" + ",".join(f"[{i}]={v}" for i, v in sorted(fill.items())) + "},")
+        # Backfilled points first, so our own scans win where both have the hour.
+        for table in ("hfill", "snap"):
+            for item, hour, mkt, qty, minp in con.execute(
+                    f"SELECT item, hour, mkt, qty, minp FROM {table} WHERE house=? AND hour>=? AND hour<=?",
+                    (main, hbase, hlast)):
+                s = hs.get(item)
+                if s is None:
+                    s = hs[item] = ([0] * hn, [0] * hn, [0] * hn)
+                i = (hour - hbase) // 3600
+                s[0][i], s[1][i], s[2][i] = mkt or 0, qty or 0, minp or 0
         x += [series_line(item, hs[item]) for item in sorted(hs)]
         x.append("},")
     # Daily variant values of the main house, from our hourly scans, last VD_DAYS days.

@@ -53,13 +53,13 @@ The global is `PriceHistory_Extra`. It must be listed in `PriceHistory.toc` afte
 | `info[id]` | `"q,ilvl,req,cls,sub,inv,icon"` |
 | `names[id]` | Names of items that appear in Data.lua `names` |
 | `tsm[id]` | TSM region values `"sold_per_day,sale_rate,avg_sale"` |
-| `hourly` | Main house, last 48 h from our own hourly scans. Header `house, base, step, n, scans`; per item `"mkt;qty;minp"` |
+| `hourly` | Main house, the 48 h up to our newest scan. Header `house, base, step, n, scans`, `hours` (indexes of the hours we scanned, `"0,1,5"`) and `fill` (`{[id]=index}`: the item is known up to that hour from its backfill); per item `"mkt;qty;minp"`, 0 = not listed or no data. Hours we didn't scan come from Umbral's per-item hourly history for the items the addon asks for (below); the addon draws the day's value in the rest |
 | `vd["id:bkey"]` | Main-house variants, sparse daily `"day:lows:mkt:qty,..."`, last 30 days |
 | `professions`, `recipes` | All 2,494 recipes: `name, prof, reagents{[id]=count}, taught{ids}, recipe, spell, product, qty, skill, yellow, grey` |
 
 Not included, because they need one request per item (Umbral asks for whole-house requests instead):
 - TSM `market`/`historical`
-- Umbral's 7-day hourly backfill
+- Umbral's 7-day hourly backfill for every item. The feed backfills the hours it didn't scan (the PC was off) only for the items the addon saves as `PriceHistoryDB.hourlyWant` at logout (watchlist, recent items, top flips; at most 60), one `/history/{id}?period=7d` request each, 0.4 s apart, after the first render that follows a gap. An item is fetched again only when a newer hour is missing than its last backfill covered. It reads the list from every account's `WTF\Account\*\SavedVariables\PriceHistory.lua` under the game folder; `PF_WANT` adds ids
 - Variant history from before the feed started
 
 ## Files
@@ -72,4 +72,4 @@ Not included, because they need one request per item (Umbral asks for whole-hous
 
 - Free and keyless, on one condition: show "Data by Umbral Market" with a link to https://umbralmarket.com/forever wherever the prices appear.
 - Don't resell the data or republish it as a feed.
-- The developer docs allow one request per house per hour. The site ToS (section 4) asks for written permission before any "automated bulk access". The feed makes about 600 tiny `/houses` checks a day (about 26 an hour, most of them in the minutes before a scan is due). For each new hourly scan it downloads 3 `/items` and 1 to 3 `/history`, about 5 MB gzipped, plus 1 `/recipes` a day.
+- The developer docs allow one request per house per hour. The site ToS (section 4) asks for written permission before any "automated bulk access". The feed makes about 600 tiny `/houses` checks a day (about 26 an hour, most of them in the minutes before a scan is due). For each new hourly scan it downloads 3 `/items` and 1 to 3 `/history`, about 5 MB gzipped, plus 1 `/recipes` a day. After the PC was off, up to 60 small per-item `/history/{id}` requests fill the missed hours.

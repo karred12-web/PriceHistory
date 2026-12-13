@@ -186,13 +186,19 @@ function E.VariantDays(key)
 end
 
 -- Hourly prices (main house, up to 48 hours) ------------------------------------
--- The feed only has the hours it scanned itself (none while the PC or server was off), and
--- writes 0 both for "not listed" and "no scan". Hours where none of a few hundred items has
--- a price had no scan. Returns { [hour index] = true }, worked out once.
+-- The feed scans hourly while the PC runs. For hours it missed it backfills a few items the
+-- addon asks for (E.SaveHourlyWant) from Umbral's hourly history; the chart fills the rest from
+-- the day's values. It writes 0 both for "not listed" and "no data". hours lists the hours it
+-- scanned; older feed files lack it, and there hours where none of a few hundred items has a
+-- price had no scan. Returns { [hour index] = true }, worked out once.
 local scanned
 local function ScannedHours(H)
   if scanned then return scanned end
   scanned = {}
+  if type(H.hours) == "string" then
+    for v in string.gmatch(H.hours, "%d+") do scanned[tonumber(v)] = true end
+    return scanned
+  end
   local seen = 0
   for k, raw in pairs(H) do
     if type(k) == "number" and type(raw) == "string" then
@@ -209,12 +215,15 @@ local function ScannedHours(H)
 end
 
 -- Points { day = hour index, t, price, low, qty, thin } and meta { base, step, n, scans,
--- scanned = { [hour index] = true } }.
+-- scanned = { [hour index] = true }, known = hour index up to which this item was backfilled }.
+-- meta.Known(x): whether hour x has real data for this item (listed or not).
 function E.Hourly(id)
   local H = X.hourly
   if not (H and id and E.Active()) then return {}, nil end
   local raw = H[id]
-  local meta = { base = H.base, step = H.step or 3600, n = H.n or 0, scans = H.scans, scanned = ScannedHours(H) }
+  local meta = { base = H.base, step = H.step or 3600, n = H.n or 0, scans = H.scans, scanned = ScannedHours(H),
+    known = type(H.fill) == "table" and H.fill[id] or nil }
+  meta.Known = function(x) return meta.scanned[x] or (meta.known ~= nil and x <= meta.known) end
   if not raw then return {}, meta end
   local segs = {}
   for seg in string.gmatch(raw .. ";", "([^;]*);") do segs[#segs + 1] = seg end
@@ -234,6 +243,35 @@ function E.Hourly(id)
   end
   return out, meta
 end
+
+-- The items whose missed hours the feed app backfills, saved at logout as
+-- PriceHistoryDB.hourlyWant = "id,id,...": watchlist, recent items, then the top flip ideas
+-- (only if the flips pass already ran). Base items only, at most 60; the app reads them from
+-- the SavedVariables file.
+local WANT_MAX = 60
+function E.HourlyWant()
+  local DB = ns.GetDB()
+  local out, seen = {}, {}
+  local function add(key)
+    local id = tonumber(key)
+    if id and not seen[id] and #out < WANT_MAX then seen[id] = true; out[#out + 1] = id end
+  end
+  local watch = {}
+  for k in pairs(DB.watch or {}) do watch[#watch + 1] = k end
+  table.sort(watch)
+  for _, k in ipairs(watch) do add(k) end
+  for _, k in ipairs(DB.recent or {}) do add(k) end
+  local ideas = ns.Market and ns.Market.Peek and ns.Market.Peek()
+  for _, r in ipairs(ideas or {}) do add(r.key) end
+  return table.concat(out, ",")
+end
+function E.SaveHourlyWant()
+  local ok, want = pcall(E.HourlyWant)
+  if ok then ns.GetDB().hourlyWant = want end
+end
+local logout = CreateFrame("Frame")
+logout:RegisterEvent("PLAYER_LOGOUT")
+logout:SetScript("OnEvent", E.SaveHourlyWant)
 
 -- Recipes -----------------------------------------------------------------------
 local byProduct, byReagent
