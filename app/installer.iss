@@ -55,7 +55,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Parameters: "--autostart on"; Flags: runhidden waituntilterminated; Tasks: autostart
 Filename: "{app}\{#AppExe}"; Parameters: "--autostart off"; Flags: runhidden waituntilterminated; Tasks: not autostart
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName} now"; Flags: postinstall nowait skipifsilent
-Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
+; A silent run is an update started by the app itself: back to the tray, no window.
+Filename: "{app}\{#AppExe}"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
 
 [Code]
 const
@@ -117,22 +118,18 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Value, Data: string;
+  Value: string;
+  Code: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
+    { Ask what else should go (the addon, its saved settings, the app's data) and remove
+      what's ticked. The app does it, before its own files go; silent uninstalls keep all. }
+    if not UninstallSilent() and FileExists(ExpandConstant('{app}\{#AppExe}')) then
+      Exec(ExpandConstant('{app}\{#AppExe}'), '--uninstall-prompt', '', SW_SHOW, ewWaitUntilTerminated, Code);
     { Remove the Start with Windows entry if it points at this copy. }
     if RegQueryStringValue(HKCU, RUN_KEY, 'PriceHistoryFeed', Value) and
        (Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Value)) > 0) then
       RegDeleteValue(HKCU, RUN_KEY, 'PriceHistoryFeed');
-  end;
-  if CurUninstallStep = usPostUninstall then
-  begin
-    Data := ExpandConstant('{localappdata}\PriceHistoryFeed');
-    if DirExists(Data) and not UninstallSilent() then
-      if MsgBox('Also delete your settings and the price database in' + #13#10 + Data + '?' + #13#10#13#10 +
-                'The Price History addon and its Data.lua in the game folder stay either way.',
-                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-        DelTree(Data, True, True, True);
   end;
 end;

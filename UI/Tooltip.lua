@@ -13,39 +13,41 @@ local function AddInfo(tt, link, id)
   if not sum then return end
   ns.Learn(key, link)
   local last = sum.last
+  local W, G, Y = { 1, 1, 1 }, { 0.8, 0.8, 0.8 }, { 0.55, 0.55, 0.55 }
+  local function row(l, r, rc) tt:AddDoubleLine(l, r, 1, 1, 1, (rc or W)[1], (rc or W)[2], (rc or W)[3]) end
   tt:AddLine(" ")
-  tt:AddDoubleLine(UI.GOLD .. "Price History|r", ns.Stamp(last), 1, 1, 1, 0.55, 0.55, 0.55)
-  tt:AddDoubleLine("Market", ns.Money(last.price) .. (sum.pct and ("  " .. ns.Pct(sum.pct)) or ""), 1, 1, 1, 1, 1, 1)
-  if last.thin and last.low then
-    tt:AddDoubleLine("Cheapest", ns.Money(last.low) .. " (a few units)", 1, 1, 1, 1, 0.55, 0.15)
-  end
+  tt:AddDoubleLine(UI.GOLD .. "Price History|r", ns.Stamp(last), 1, 1, 1, Y[1], Y[2], Y[3])
+  -- Price now, against the usual (14-day median) price.
+  local vs = sum.pct and math.abs(sum.pct) >= 0.03 and ("  " .. ns.Pct(sum.pct)) or ""
+  row("Now", ns.Money(last.price) .. vs)
+  if sum.med then row("Usual", ns.Money(sum.med), G) end
+  if last.thin and last.low then row("A few at", ns.Money(last.low), { 1, 0.55, 0.15 }) end
   if last.odd then tt:AddLine("Latest price looks like a one-off; check the auction house.", 0.7, 0.7, 0.75, true) end
-  if sum.med then tt:AddDoubleLine("14-day median", ns.Money(sum.med), 1, 1, 1, 0.8, 0.8, 0.8) end
-  local extra = {}
-  if last.qty then extra[#extra + 1] = last.qty .. " listed" end
-  extra[#extra + 1] = #s .. " days of data"
-  tt:AddDoubleLine(" ", table.concat(extra, "  ·  "), 1, 1, 1, 0.55, 0.55, 0.55)
+  -- How much is listed and how fast it sells.
   local E, umbral = ns.Extra, last.src == "feed"
   local t = E and E.TSM(ns.KeyID(key))
-  if t then
-    tt:AddDoubleLine("Sells", "~" .. ns.Market.Count(t.sold) .. "/day in region  ·  " .. math.floor(t.rate * 100 + 0.5) .. "% sell", 1, 1, 1, 0.8, 0.8, 0.8)
-    umbral = true
-  end
+  local supply = {}
+  if last.qty then supply[#supply + 1] = last.qty .. " listed" end
+  if t then supply[#supply + 1] = "~" .. ns.Market.Count(t.sold) .. " sold/day"; umbral = true end
+  if #supply > 0 then row("Supply", table.concat(supply, ", "), G) end
   local others = E and E.OtherHouses(key) or {}
   if #others > 0 then
     local parts = {}
     for _, o in ipairs(others) do parts[#parts + 1] = E.HouseName(o.house) .. " " .. ns.Short(o.mkt) end
-    tt:AddDoubleLine("Other houses", table.concat(parts, "  "), 1, 1, 1, 0.8, 0.8, 0.8)
+    row("Other houses", table.concat(parts, ", "), G)
     umbral = true
   end
+  -- One idea at most: a flip, or who uses it.
   local ok, r = pcall(ns.Market.Analyze, key)
   if ok and r then
     local best = r.arb and (not r.flip or r.arb.profit > (r.profit or 0)) and r.arb or r
     if best.flip and best.kind == "arb" then
-      tt:AddLine(UI.GREEN .. "Cross-house:|r buy on " .. E.HouseName(best.buyHouse) .. " under " .. ns.Short(best.buyUnder)
+      tt:AddLine(UI.GREEN .. "Flip:|r buy on " .. E.HouseName(best.buyHouse) .. " under " .. ns.Short(best.buyUnder)
         .. ", sell on " .. E.HouseName(best.sellHouse) .. " at " .. ns.Short(best.sell), 1, 1, 1, true)
+    elseif best.flip and best.kind == "vendor" then
+      tt:AddLine(UI.GREEN .. "Flip:|r buy under " .. ns.Short(best.buyUnder) .. ", a vendor pays " .. ns.Short(best.sell), 1, 1, 1, true)
     elseif best.flip then
-      tt:AddLine(UI.GREEN .. "Flip:|r buy under " .. ns.Money(best.buyUnder) .. ", " .. (best.kind == "vendor" and "vendor for " or "repost ") .. ns.Money(best.sell), 1, 1, 1, true)
+      tt:AddLine(UI.GREEN .. "Flip:|r buy under " .. ns.Short(best.buyUnder) .. ", repost at " .. ns.Short(best.sell), 1, 1, 1, true)
     elseif r.use then
       tt:AddLine(r.usage, 0.6, 0.8, 1, true)
     end
