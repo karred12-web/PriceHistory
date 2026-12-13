@@ -49,10 +49,13 @@ end
 -- The item a request names: a link, an item ID or a name (an exact name first, then the first
 -- match with prices). Returns key, link.
 function G.Resolve(q)
-  local link = q:match("|c%x+|Hitem:.-|h%[.-%]|h|r") or q:match("|Hitem:.-|h%[.-%]|h")
-  if link then
-    local key = ns.KeyFor(link)
-    if key then ns.Learn(key, link) end
+  -- A whole link, with either colour format: "|cffffffff|H..." or the newer "|cnIQ1:|H...".
+  -- A reply only ever echoes a whole link; a partial one could get the message refused.
+  local link = q:match("|c[^|]*|Hitem:.-|h%[.-%]|h|r")
+  local part = link or q:match("|Hitem:.-|h%[.-%]|h")
+  if part then
+    local key = ns.KeyFor(part)
+    if key then ns.Learn(key, link or part) end
     return key, link
   end
   local id = tonumber(q)

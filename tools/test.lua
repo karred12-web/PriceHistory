@@ -428,6 +428,15 @@ check(#r == 0, "the same item isn't answered again within the cooldown")
 r = guild("!PH |cffffffff|Hitem:12360::::::::60:::::|h[Arcanite Bar]|h|r", "Guildie-EU")
 print("  link from a guild member:", r[1] and r[1].msg)
 check(#r == 1 and r[1].msg:find("|Hitem:12360:", 1, true) ~= nil, "answers a shift-clicked link with the link")
+-- Forever's client colours links by quality name (|cnIQ1:) instead of hex: echo the whole link.
+local nlink = "|cnIQ1:|Hitem:20404::::::::60:::::|h[Encrypted Twilight Text]|h|r"
+r = guild("!ph " .. nlink, "Big Sweb-EU")
+print("  quality-named link:", r[1] and r[1].msg)
+check(#r == 1 and r[1].msg:find(nlink, 1, true) ~= nil, "echoes a |cnIQ link whole")
+check(#r == 1 and r[1].msg:find("%[Encrypted Twilight Text%]|h|r %d") ~= nil, "prices Encrypted Twilight Text from its link")
+-- Never echo a broken link: without its colour and |r, the item is named from game data instead.
+r = guild("!ph |Hitem:13444::::::::60:::::|h[Major Mana Potion]|h", "Guildie6-EU")
+check(#r == 1 and not r[1].msg:find("|H", 1, true), "doesn't echo a partial link")
 UI.Guild.Reset()
 -- Someone else's copy answers first: stand down.
 gev.scripts.OnEvent(gev, "CHAT_MSG_GUILD", "!ph 12360", "Guildie-EU")
