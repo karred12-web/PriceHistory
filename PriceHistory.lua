@@ -307,6 +307,8 @@ local function Stamp(e)
   return (e.src == "feed" and "Umbral" or "Auctionator") .. " · " .. When(DataTime(e), e.day)
 end
 ns.Stamp = Stamp
+-- "today 21:25" alone, for places that don't name the source.
+function ns.DataWhen(e) return e and When(DataTime(e), e.day) or "" end
 
 -- Switch the data source: "external" (Umbral feed) or "auctionator". Returns false without a feed.
 local function SetSource(src)

@@ -56,6 +56,9 @@ function Obj:GetItem() return nil, self.link end
 function Obj:SetOwner() self.lines = {} end
 function Obj:AddLine(t) self.lines[#self.lines + 1] = t or "" end
 function Obj:AddDoubleLine(a, b) self.lines[#self.lines + 1] = (a or "") .. "  ||  " .. (b or "") end
+function Obj:NumLines() return #self.lines end
+function Obj:GetName() return self.name end
+function Obj:SetFontObject(f) self.font = f end
 New = function(parent) return setmetatable({ scripts = {}, lines = {}, shown = true, parent = parent }, Obj) end
 
 local frames = {}
@@ -69,6 +72,9 @@ CreateFrame = function(kind, name, parent)
 end
 UIParent, GameTooltip, ItemRefTooltip, Minimap = New(), New(), New(), New()
 GameTooltip.shown = false
+-- The tooltip's line font strings, named as the game names them, and its body font.
+GameTooltip.name, GameTooltipText = "GameTooltip", { font = "GameTooltipText" }
+for i = 1, 40 do _G["GameTooltipTextLeft" .. i], _G["GameTooltipTextRight" .. i] = New(), New() end
 UISpecialFrames, SlashCmdList = {}, {}
 tinsert = table.insert
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
@@ -407,9 +413,34 @@ else
 end
 
 print("== Item tooltip")
-GameTooltip.lines = {}
+GameTooltip.lines = { "Dreamfoil", "Vendor  ||  12c" } -- the game's and Auctionator's lines come first
+for i = 1, 40 do _G["GameTooltipTextLeft" .. i].font, _G["GameTooltipTextRight" .. i].font = nil, nil end
 tooltipCB(GameTooltip, { id = 13463 })
 tip()
+do
+  local L, all = GameTooltip.lines, table.concat(GameTooltip.lines, "\n")
+  local function has(p) return all:find(p) ~= nil end
+  local feed = ns.Summary(ns.Series("13463")).last.src == "feed"
+  check(L[4] and L[4]:find("^|c%x+Price History|r  ||  per unit · ") ~= nil, "tooltip header says prices are per unit, with the data time")
+  check(L[5] and L[5]:find(feed and "^Market price %(cheapest 15%%%)  ||  " or "^Lowest buyout  ||  ") ~= nil,
+    "first price line names what the price is (" .. (feed and "feed: cheapest 15%" or "Auctionator: lowest buyout") .. ")")
+  check(L[5] and L[5]:find("UI%-SilverIcon") ~= nil or L[5]:find("UI%-GoldIcon") ~= nil, "prices use coin icons like Auctionator")
+  check(has("\n14%-day median  ||  "), "tooltip shows the 14-day median by that name")
+  check(not has("Umbral"), "tooltip doesn't mention Umbral")
+  check(not has("^Now  ||") and not has("\nUsual  ||") and not has("\nSupply  ||"), "old vague labels are gone")
+  local fonts = true
+  for i = 3, #L do
+    if _G["GameTooltipTextLeft" .. i].font ~= GameTooltipText or _G["GameTooltipTextRight" .. i].font ~= GameTooltipText then fonts = false end
+  end
+  check(fonts and _G["GameTooltipTextLeft2"].font == nil, "our lines (only ours) use the tooltip's body font")
+  if EXTRA or ns.UseFeed() then
+    check(has("\nUnits listed  ||  %d") or has("\nSold per day  ||  ~"), "tooltip shows units listed or sold per day from the feed")
+  end
+  print("  coins:", UI.TooltipCoins(10203), "/", UI.TooltipCoins(7038), "/", UI.TooltipCoins(5))
+  check(UI.TooltipCoins(10203):find("^1 .-GoldIcon.- 02 .-SilverIcon.- 03 .-CopperIcon") ~= nil
+    and UI.TooltipCoins(7038):find("^70 .-SilverIcon.- 38 .-CopperIcon") ~= nil and UI.TooltipCoins(5):find("^5 ") ~= nil,
+    "coin amounts are written like Auctionator's")
+end
 
 print("== Guild chat: !ph <item>")
 local gev
@@ -649,6 +680,16 @@ print("  flip ideas:", #ideas, " status:", UI.listPane.status:GetText(), " badge
 for i = 1, math.min(8, #ideas) do
   local r = ideas[i]
   print(string.format("  %-32s buy<=%-9s sell %-9s +%-8s liq %s %s", NAMES[r.id] or r.key, g(r.buyUnder), g(r.sell), g(r.profit), ns.Market.LIQ_LABEL[r.liq], r.thinNote and "(thin)" or ""))
+end
+if ideas[1] then
+  GameTooltip.lines = {}
+  tooltipCB(GameTooltip, { id = ideas[1].id })
+  print("  item tooltip of the top idea:")
+  tip()
+  local fline
+  for _, l in ipairs(GameTooltip.lines) do if l:find("Flip:") then fline = l end end
+  check(fline and fline:find("at or under") and (fline:find("relist at") or fline:find("sell to a vendor for") or fline:find("sell on the"))
+    and fline:find("each") ~= nil, "the top idea's item tooltip spells out the flip and its profit per unit")
 end
 print("  rows:")
 rows(5)

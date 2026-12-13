@@ -54,7 +54,7 @@ Reg("Data", 10, { kind = "button", order = 50, label = "Archive Auctionator data
 
 -- Tooltips --------------------------------------------------------------------------------------
 Reg("Tooltips", 20, { kind = "toggle", order = 10, label = "Show prices in item tooltips",
-  tip = "Current price, 14-day median, sales, other houses and a flip hint",
+  tip = "Per unit: market price, 14-day median, units listed and sold per day, other houses' prices and a flip hint",
   get = function() return UI.Opt("tooltip") end, set = function(v) UI.SetOpt("tooltip", v) end })
 
 -- Auction house -----------------------------------------------------------------------------------

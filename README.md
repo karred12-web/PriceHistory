@@ -59,7 +59,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 
 **Auction house and feed**
 - The item you pick in Auctionator's Selling, Buying or Shopping views opens in Price History.
-- Item tooltips show the price now with its source and time (for example "Umbral · today 23:00") and how it compares with the usual (14-day median) price, then supply (units listed and sold per day), other houses' prices and one flip or usage hint.
+- Item tooltips show per-unit prices in the same size and coin style as Auctionator's lines, with the time of the data: the market price (with the feed, the average of the cheapest 15% of listings; with Auctionator only, the lowest buyout), the 14-day median and how far the price is from it, the cheapest few units when they sit far below the market, units listed, units sold per day, each other house's market price, and one flip (with its profit per unit) or usage hint.
 - The header shows a countdown to the next feed update and a reload button that turns gold when new data is probably waiting.
 - A long-term archive keeps Auctionator's daily prices after Auctionator prunes them. It keeps daily points for 120 days, then one point per week.
 
