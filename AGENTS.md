@@ -39,7 +39,7 @@ The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface.
 | `UI\Settings.lua` | The settings page and most settings | setting registrations |
 | `UI\AuctionHouse.lua` | Auctionator tab, docking, following Auctionator's selection, AH search, shopping list export | `UI.OpenLink`, `SearchAH`, `ExportShopping` |
 | `UI\Tooltip.lua`, `Minimap.lua`, `Commands.lua` | Item tooltip lines, minimap button, slash commands and keybinding | |
-| `UI\Guild.lua` | `!ph <item>` answers from guild chat, by whisper or in guild chat: resolving the item, the reply text with its timestamp, cooldowns, and claims over addon messages (prefix `PriceHistory`) so only one member's copy answers | `UI.Guild` |
+| `UI\Guild.lua` | `!ph <item>` price checks from guild chat (answered by whisper or in guild chat), whispers and `/say` (answered by whisper): resolving the item, the reply text with its timestamp, cooldowns, and claims over guild addon messages (prefix `PriceHistory`) so only one copy answers | `UI.Guild` |
 
 The interface is one app frame (`UI.app`) that moves between three hosts: the standalone window (`PriceHistoryFrame`), the same window docked to the auction house's right edge, and Auctionator's auction house tab (`PriceHistoryAHTab`). It's built on first open and lays itself out from its own size, so every host gets the same features; under 900 pixels wide the rail shows icons only.
 
@@ -58,7 +58,7 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 - **One source per day.** `Series` builds Auctionator days, then feed days replace them when the Umbral source is on. Merging two sources' values within one day is what let a 0.11g single listing pass as Dreamfoil's price.
 - **Robust price.** `e.price` drives every median, trend, flip and stat; `e.low` is display only. Thin and odd flags (`THIN = 0.5`, `ODD_HIGH = 3`) keep one-off listings out. New calculations use `e.price` and skip `e.odd`.
 - **The data source toggle covers all external data.** Everything from `ns.Extra` that's price data checks `E.Active()`; item names, icons and quality are metadata and work in both modes.
-- **Umbral credit.** Every place that shows Umbral prices carries "Data by Umbral Market". The feed's `Data.lua` and `DataExtra.lua` stay out of git (Umbral's terms forbid republishing).
+- **Umbral credit.** Every place that shows Umbral prices carries "Data by Umbral Market", except the `!ph` chat answers in `UI\Guild.lua`: the owner chose to leave it out there (13 Dec 2026), knowing Umbral's terms ask for it wherever prices appear. Don't add it back unasked, and don't extend the exception elsewhere. The feed's `Data.lua` and `DataExtra.lua` stay out of git (Umbral's terms forbid republishing).
 - **No server lookups in bulk passes.** Loops over thousands of items check `Cached(id)` (`C_Item.IsItemDataCachedByID`) before `GetItemInfo` or name and quality lookups. Uncached lookups queue server requests.
 - **Bulk work is spread over frames** with `C_Timer.NewTicker` in chunks of 150 to 400 items, and calls `Series(key, true)` (no cache) to keep memory flat.
 - **Auctionator is optional.** Every Auctionator call is guarded or wrapped in `pcall`, and an event listener never raises into Auctionator's loop.

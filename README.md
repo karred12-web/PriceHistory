@@ -22,10 +22,11 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - Rows show the item, a detail line (buy and repost prices, the recipe's cost, units listed) and the profit or price with its change. Hover for the full breakdown; right-click to watch, link, or search the auction house.
 - Send the Flips list or your watchlist to an Auctionator shopping list, with each flip capped at its buy-under price.
 
-**Guild chat**
-- Guild members type `!ph` and an item (a name, an item ID or a shift-clicked link) in guild chat and Price History answers with the price, the usual (14-day median) price and its change, units listed, TSM sales and when the price was scanned, for example `[PH] [Dreamfoil] 68.5s (usual 64s, +7%) · 10700 listed · as of 13 Dec 21:25 (40m ago) · Data by Umbral Market`.
-- Answers go by whisper to the asker (the default) or into guild chat: pick under Settings > Guild chat, or with `/ph guild whisper`, `/ph guild guild` or `/ph guild off`. Your own questions are answered in your chat window (or in guild chat).
-- If several members run Price History, their copies agree over hidden addon messages so only one answers; the asker's own copy goes first.
+**Price checks (`!ph`)**
+- Guild members type `!ph` and an item (a name, an item ID or a shift-clicked link) in guild chat and Price History answers with the price, the usual (14-day median) price and its change, units listed, TSM sales and when the price was scanned, for example `[PH] [Dreamfoil] 68.5s (usual 64s, +7%) · 10700 listed · as of 13 Dec 21:25 (40m ago)`. Answers leave out the Umbral credit to stay short; prices from your own Auctionator scans end with "Auctionator scans".
+- Answers go by whisper to the asker (the default) or into guild chat: pick under Settings > Price checks, or with `/ph guild whisper`, `/ph guild guild` or `/ph guild off`. Your own questions are answered in your chat window (or in guild chat).
+- `!ph <item>` whispered to you, or said in `/say` near you, is answered by whisper (addons can't speak in `/say` outside instances). Each has its own setting; both are on by default.
+- If several members run Price History, their copies agree over hidden addon messages so only one answers; the asker's own copy goes first. Players outside your guild don't see those messages, so a nearby one with Price History might answer a `/say` too.
 
 **Item page** (the right pane)
 - Header with the price, change against the 14-day median, data source and time, a Watch star and a Search AH button at the auction house.

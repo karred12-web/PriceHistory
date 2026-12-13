@@ -568,6 +568,8 @@ local function InitDB()
   -- answer "!ph <item>" from guild chat: "whisper", "guild" or "off" (5.5 stored true or false)
   if o.guildReply == nil or o.guildReply == true then o.guildReply = "whisper" end
   if o.guildReply == false then o.guildReply = "off" end
+  if o.whisperReply == nil then o.whisperReply = true end -- answer "!ph <item>" whispered to you
+  if o.sayReply == nil then o.sayReply = true end         -- answer "!ph <item>" in /say, by whisper
   DB.pos = DB.pos -- { point, relPoint, x, y } of the standalone window
   DB.size = DB.size -- { w, h }
 end
