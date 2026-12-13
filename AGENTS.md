@@ -7,13 +7,13 @@ A WoW: Forever addon (Lua 5.1, interface 16001) plus its price feed, which runs 
 Work happens on GitHub (`karred12-web/PriceHistory`), not only on this PC. Every change lives on a branch pushed to GitHub and lands through a pull request:
 - Start from `origin/main`, on a `claude/<topic>` branch. Never commit to `main` locally, never merge branches locally, and never leave work on a branch that exists only on this PC.
 - Commit and push to the branch as you go; open a draft PR once the first commit is pushed, and mark it ready when the steps below are done. The PR body says what changed, what the tests showed and what still needs checking in the real client.
-- The `Test` workflow (`.github/workflows/test.yml`) runs `tools/test.lua` against the seed `Data.lua` and byte-compiles the Python on every PR. It must be green. It can't see the live feed, so it doesn't replace the homeserver run in step 3.
+- The `Test` workflow (`.github/workflows/test.yml`) is the headless test (step 3). It runs on every PR and push to `main` and must be green.
 - The user merges PRs on GitHub. Don't merge them yourself or enable auto-merge unless asked. After a merge, delete the branch and its worktree.
-- Steps 3 and 4 need this PC (the homeserver and the game folder). A cloud session can do steps 1, 2 and 5 and lean on CI, and says in the PR that the live-feed test and install are still to do.
+- Step 4 needs this PC (the game folder). A cloud session can do every other step and says in the PR that the install is still to do.
 
 1. **Locate.** Find the owning file in *Architecture* below, and read the code you'll touch. Done when you can name every function your change affects.
 2. **Edit.** Follow the *Invariants*. Keep load order and the `ns` sharing intact. Done when the change is complete in every file it touches, including tooltip, list, item page and settings text that describes the behaviour.
-3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, then run it on the pricefeed container (see *Headless test*). Done when it prints `OK`, the output for your feature shows real values from the live feed, and nothing else in the output changed unexpectedly.
+3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, push, and read the `Test` run (see *Headless test*). Done when the run is green, the output for your feature shows sensible values, and nothing else in the output changed unexpectedly.
 4. **Install.** Back up the installed copies of the files you changed, then copy the addon files into the game folder (see *Install*). Done when `cmp` shows each installed file is identical to the project copy.
 5. **Report.** Push the last commits and update the PR, then tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes), with the PR link.
 
@@ -64,18 +64,18 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 
 ## Headless test
 
-There's no Lua on the PC. The pricefeed container has `lua5.1` and the live feed files:
+There's no Lua on the PC, and the old pricefeed container (CT 103) is gone. The `Test` workflow on GitHub runs the test under `lua5.1` with `TZ=Europe/Copenhagen`:
 
 ```sh
-tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua Raid.lua UI -C tools test.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /srv/pricefeed/Data.lua /srv/pricefeed/DataExtra.lua'"
+lua5.1 tools/test.lua "$PWD" "$PWD/Data.lua"
 ```
 
-When the PC tray app is the feed, `/srv/pricefeed` goes stale. Send the installed files along and test those instead:
+Read a run's output with `gh run view <run id> --log` (`gh pr checks <PR>` lists the runs).
 
-```sh
-A="/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/PriceHistory"
-tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua Raid.lua UI -C tools test.lua -C "$A" Data.lua DataExtra.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /tmp/phtest/Data.lua /tmp/phtest/DataExtra.lua'"
-```
+CI has only the seed `Data.lua`: an old Auctionator snapshot, with no Umbral credit and no `DataExtra.lua`, because the live feed stays out of git. So:
+- The external (Umbral) source is off. Feed-only features (cross-house, TSM, crafting recipes, variants, hourly) show nothing or are skipped.
+- A check that needs feed data runs only when `EXTRA` (the optional third argument) is given, or when `ns.UseFeed()` is true, like the Crafting tab and header credit checks. When `EXTRA` is given, those checks must still fail if the data is missing.
+- Behaviour that depends on live prices is checked in the real client after the install (step 4). Say so in the PR.
 
 `tools/test.lua` loads the addon files in `.toc` order and mocks the WoW API:
 - Widget methods (capitalized names) are no-ops unless the mock defines them, so the addon's own lowercase fields read as `nil`. The catch: a check like `if frame.Update then` is always true in the mock, so test for your own fields by kind, not by capitalized name.

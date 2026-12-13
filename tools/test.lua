@@ -485,7 +485,12 @@ print("  overlays in Auctionator mode:", ov.chart.spec.overlays and #ov.chart.sp
 SlashCmdList.PRICEHISTORY("source external")
 SlashCmdList.PRICEHISTORY("")
 check(not win:IsShown(), "/ph toggles the window closed")
-check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+-- The seed Data.lua (CI) is an old Auctionator snapshot, not an Umbral feed, so it shows no credit.
+if ns.UseFeed() or EXTRA then -- a live feed run must show the credit
+  check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+else
+  check(UI.header.credit:GetText() == "Your Auctionator scans", "no feed: header names Auctionator scans")
+end
 collectgarbage("collect")
 print(string.format("Lua memory at end %.0f MB", collectgarbage("count") / 1024))
 if ERRORS > 0 then print(ERRORS .. " error(s)"); os.exit(1) end
