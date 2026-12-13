@@ -670,19 +670,19 @@ print("== A market pass invalidated mid-run")
 -- The minimum profit changes while a pass runs: the pass starts over instead of keeping the
 -- ideas it found with the old minimum.
 local Mk, mo = ns.Market, ns.GetDB().opts
-local oldMin = mo.minProfit
+local oldMin, baseline = mo.minProfit, #(ns.Market.Ideas() or {})
 Mk.Invalidate()
 Mk.Ideas(function() end)
 mo.minProfit = 1e9
 Mk.Invalidate()
 RunTimers()
 local during = Mk.Ideas() or {}
-check(#during == 0, "a pass invalidated mid-run uses the new settings (" .. #during .. " ideas at a 100,000g minimum)")
+check(#during == 0, "a pass invalidated mid-run uses the new settings (" .. #during .. " of " .. baseline .. " ideas at a 100,000g minimum)")
 mo.minProfit = oldMin
 Mk.Invalidate()
 Mk.Ideas(function() end)
 RunTimers()
-check(#(Mk.Ideas() or {}) > 0, "ideas come back with the old minimum")
+check(#(Mk.Ideas() or {}) == baseline, "the same ideas come back with the old minimum (" .. baseline .. ")")
 
 print("== Market view")
 for _, mode in ipairs({ "moves", "up", "down", "value", "supply" }) do

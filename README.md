@@ -26,6 +26,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - Guild members type `!ph` and an item (a name, an item ID or a shift-clicked link) in guild chat and Price History answers with the price, the usual (14-day median) price and its change, units listed, TSM sales and when the price was scanned, for example `[PH] [Dreamfoil] 68.5s (usual 64s, +7%) · 10700 listed · as of 13 Dec 21:25 (40m ago)`. Answers leave out the Umbral credit to stay short; prices from your own Auctionator scans end with "Auctionator scans".
 - Answers go by whisper to the asker (the default) or into guild chat: pick under Settings > Price checks, or with `/ph guild whisper`, `/ph guild guild` or `/ph guild off`. Your own questions are answered in your chat window (or in guild chat).
 - `!ph <item>` whispered to you, or said in `/say` near you, is answered by whisper (addons can't speak in `/say` outside instances). Each has its own setting; both are on by default.
+- At most 10 answers go out a minute, however many people ask; answers never repeat what was asked, so nobody can make you say something in guild chat.
 - If several members run Price History, their copies agree over hidden addon messages so only one answers; the asker's own copy goes first. Players outside your guild don't see those messages, so a nearby one with Price History might answer a `/say` too.
 
 **Item page** (the right pane)
@@ -157,6 +158,7 @@ Umbral Market's data is free on two conditions: credit "Data by Umbral Market" w
 | `tools/gen_utility.py`, `tools/bis_raw.txt` | Rebuild `Utility.lua` from the raw pre-BiS lists |
 | `tools/test.lua`, `tools/test.py` | Headless Lua 5.1 test with a mocked WoW API, and its local runner |
 | `tools/test_feed.py` | Feed rendering test: hostile Umbral answers must render to Lua files that load and run nothing |
+| `tools/test_app.py` | The tray app's update and uninstall logic against a fake GitHub |
 | `AGENTS.md` | How to work on this project, including with AI agents |
 
 ## Development

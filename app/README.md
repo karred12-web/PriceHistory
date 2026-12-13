@@ -34,9 +34,9 @@ Closing the wizard early leaves the app in the tray; it can't write prices until
 The tray icon's dot shows the state: green fine, blue checking, yellow not set up, red failing (or prices more than 3 hours old). Hover for the newest scan. Click it, or start the app again from the Start menu, to open the window. Closing the window keeps the app running in the tray; **Quit** is in the tray menu.
 
 The window has five pages:
-- **Home**: whether prices are current, with **Check now**; newest scan, next scan, items and file sizes; the addon (with **Install** or **Update** when there's one) and the auction house. Banners appear for an app update, a failed update check, or the homeserver sync task still overwriting the files.
+- **Home**: whether prices are current, with **Check now**, and **Update now**, which asks GitHub right away and installs a newer addon and app in one go; newest scan, next scan, items and file sizes; the addon (with **Install** or **Update** when there's one) and the auction house. Banners appear for an app update, a failed update check, or the homeserver sync task still overwriting the files.
 - **Addon**: the installed version, where it came from, its folder, and whether the game is running.
-  - **Updates from GitHub**: the newest version on GitHub, **Check now**, **What's new**, and switches to check every few hours and to install addon updates automatically.
+  - **Updates from GitHub**: the newest version on GitHub, **Update now** (check and install a newer addon in one click), **Check now**, **What's new**, and switches to check every few hours and to install addon updates automatically.
   - **Other versions**: install the bundled copy, or **Restore a backup** (the app saves the addon before every install, update and uninstall; the last 8 are kept).
   - **Uninstall the addon**: removes `AddOns\PriceHistory`, prices included, optionally with its saved settings (`WTF\Account\*\SavedVariables\PriceHistory.lua`). Both go to a backup first. The app stops writing prices until the addon is back.
 - **Settings**: everything below, saved together with **Save** (or **Undo changes**). The bar at the bottom says when saving downloads everything again.
@@ -48,9 +48,9 @@ The window has five pages:
 
   Changing the folder, house, ruleset, days or sections downloads everything again.
 - **Activity**: the log, live, with **Copy**, **Open log file** and **Open data folder**.
-- **About**: the app version and app updates (**Install update** downloads the new Setup from the release and runs it silently; the app closes, updates and starts again in the tray), plus tools: run setup again, download all prices again, import from an older copy, turn off the homeserver sync; the data, addon and program folders; **Uninstall PriceHistory Feed**.
+- **About**: the app version and app updates (**Update now** checks GitHub and installs a newer app in one click; **Install update** appears once a check has found one. Either downloads the new Setup from the release and runs it silently; the app closes, updates and starts again in the tray. A Setup without GitHub's SHA-256 checksum isn't run), plus tools: run setup again, download all prices again, import from an older copy, turn off the homeserver sync; the data, addon and program folders; **Uninstall PriceHistory Feed**.
 
-The tray menu keeps the quick actions: open the window, the status, **Check for new prices now**, install an addon or app update when there's one, turn off the homeserver sync, **Settings**, **Data by Umbral Market** and **Quit**.
+The tray menu keeps the quick actions: open the window, the status, **Check for new prices now**, **Update the addon and app now**, install an addon or app update when there's one, turn off the homeserver sync, **Settings**, **Data by Umbral Market** and **Quit**.
 
 The app is the only feed; the old homeserver feed is retired. If the old sync task is still scheduled, turn it off: two feeds double the requests to Umbral.
 
@@ -82,6 +82,7 @@ The program folder only holds the program. Data lives per Windows user in `%LOCA
 | `feed.log` | One line per fetch, render, update check and install, plus errors. Rotates at 1 MB |
 | `backup-<time>\` | The `Data.lua` and `DataExtra.lua` that were in the addon folder before the app first wrote there |
 | `addon-backup-<time>-<version>-<why>\` | The addon files an install, update or uninstall replaced (and, after an uninstall that removed them, the saved settings). The newest 8 are kept |
+| `addon-backup-<time>-saved-settings\` | The addon's saved settings, when the uninstaller removed them but kept the addon |
 | `updates\` | The last downloaded app Setup |
 
 Both Lua files are written to temporary files first, then swapped in back to back, so the addon never loads a mismatched pair.
@@ -138,7 +139,7 @@ powershell -ExecutionPolicy Bypass -File app\build.ps1
 ```
 
 This needs Python 3.10+ on PATH and Inno Setup 6 (`winget install JRSoftware.InnoSetup`). The script:
-1. Creates `app\.venv` and installs `pystray`, `pillow`, `sv-ttk` and `pyinstaller` there.
+1. Creates `app\.venv` and installs `pystray`, `pillow`, `sv-ttk` and `pyinstaller` there, at the versions pinned in `requirements.txt` (dependencies included, so every build bundles the same code; change them there on purpose).
 2. Builds the folder version in `app\dist\PriceHistoryFeed\`. That version needs no Python, and carries the addon files from the repository root in `_internal\addon\`.
 3. Packs it with `app\installer.iss` into `app\dist\PriceHistoryFeed-Setup-<version>.exe`.
 
