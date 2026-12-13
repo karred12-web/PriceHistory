@@ -67,14 +67,20 @@ function M.Info(id)
   return { cat = cat, label = CAT_LABEL[cat] or "Other", sub = subID, quality = quality, slot = equipLoc }
 end
 
+-- What a vendor pays you for one: the item's sell price from the game. Nil while the item
+-- isn't cached or when vendors won't buy it.
 function M.VendorPrice(id)
-  if not id then return nil end
-  local p = Cached(id) and GetItemInfo and select(11, GetItemInfo(id))
-  if (not p or p == 0) and Auctionator and Auctionator.API and Auctionator.API.v1 then
-    local ok, v = pcall(Auctionator.API.v1.GetVendorPriceByItemID, "PriceHistory", id)
-    if ok and type(v) == "number" then p = v end
-  end
-  return (p and p > 0) and p or nil
+  if not (id and Cached(id) and GetItemInfo) then return nil end
+  local p = select(11, GetItemInfo(id))
+  return (type(p) == "number" and p > 0) and p or nil
+end
+
+-- What a vendor charges for one: Auctionator records the unlimited items of every merchant
+-- you open (AUCTIONATOR_VENDOR_PRICE_CACHE). Nil for items you haven't seen at a vendor.
+function M.MerchantPrice(id)
+  if not (id and Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetVendorPriceByItemID) then return nil end
+  local ok, v = pcall(Auctionator.API.v1.GetVendorPriceByItemID, "PriceHistory", id)
+  return (ok and type(v) == "number" and v > 0) and v or nil
 end
 
 -- Who uses it, matched by item name against Utility.lua (works for new Forever items).
@@ -306,9 +312,9 @@ function M.Arbitrage(d, r, opts)
 end
 
 -- Crafting ---------------------------------------------------------------------
--- Current price of an item on your house, and whether it's only a vendor estimate.
--- Vendors usually charge about four times what they pay, so vendor reagents use that
--- when it's cheaper than the auction house.
+-- Current price of an item on your house, and whether it's a vendor price. A merchant price
+-- Auctionator recorded wins when it's cheaper than the auction house. With no auction house
+-- price at all, it guesses four times what a vendor pays (vendors usually charge about that).
 function M.PriceOf(id)
   local E, ah = ns.Extra, nil
   if E and E.Active() then
@@ -319,10 +325,11 @@ function M.PriceOf(id)
     local last = s[#s]
     if last and last.day >= ns.Today() - 3 and not last.odd then ah = last.price end
   end
+  local buy = M.MerchantPrice(id)
+  if buy and (not ah or buy < ah) then return buy, true end
+  if ah then return ah, false end
   local v = M.VendorPrice(id)
-  local vendorBuy = v and v * 4
-  if ah and (not vendorBuy or ah <= vendorBuy) then return ah, false end
-  if vendorBuy then return vendorBuy, true end
+  if v then return v * 4, true end
   return nil
 end
 

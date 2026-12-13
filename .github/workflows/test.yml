@@ -1,0 +1,34 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  addon:
+    name: Headless addon test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.1
+        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.1
+      # The repo carries only the seed Data.lua (an old Auctionator snapshot) and no
+      # DataExtra.lua: Umbral's live feed stays out of git. The live-feed run on the
+      # pricefeed container is still the check that shows real values.
+      - name: Run tools/test.lua against the seed Data.lua
+        env:
+          TZ: Europe/Copenhagen
+        run: lua5.1 tools/test.lua "$PWD" "$PWD/Data.lua"
+
+  python:
+    name: Feed and app compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Byte-compile the feed, tray app and generator
+        run: python -m py_compile feed/pricefeed.py app/feedapp.py tools/gen_utility.py

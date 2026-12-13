@@ -108,7 +108,9 @@ C_Item = {
   GetItemNameByID = function(id) return NAMES[id] end,
   GetItemIconByID = function() return 134400 end,
 }
-GetItemInfo = function(id) return NAMES[id], nil, 1, nil, nil, nil, nil, nil, nil, nil, 0 end
+-- Sell prices (what a vendor pays): Black Lotus 10s; everything else none.
+local SELL = { [13468] = 1000 }
+GetItemInfo = function(id) return NAMES[id], nil, 1, nil, nil, nil, nil, nil, nil, nil, SELL[id] or 0 end
 ITEM_QUALITY_COLORS = {}
 GetProfessions = function() return 1, 2 end
 GetProfessionInfo = function(i) if i == 1 then return "Alchemy", nil, 300 else return "Herbalism", nil, 300 end end
@@ -143,6 +145,9 @@ Auctionator = {
     MultiSearchExact = function(_, terms) AUC.searches[#AUC.searches + 1] = terms[1] end,
     ConvertToSearchString = function(_, t) return '"' .. t.searchString .. '"' .. (t.maxPrice and (";;;;;;;;" .. t.maxPrice / 10000) or "") end,
     CreateShoppingList = function(_, name, terms) AUC.lists[name] = terms end,
+    -- Auctionator's merchant cache: what vendors charge (Black Lotus at 45g, as a Forever
+    -- vendor sells it; Imbued Vial at 20s).
+    GetVendorPriceByItemID = function(_, id) return ({ [13468] = 450000, [18256] = 2000 })[id] end,
   } },
 }
 
@@ -233,9 +238,60 @@ print("  7D:", #ov.chart.spec.points, "points, view", ov.chart.view.n, "days, st
 ov.style.scripts.OnClick(ov.style)
 print("  style now", ov.chart.spec.style, " button", ov.style.text:GetText())
 ov.style.scripts.OnClick(ov.style)
-for _, b in ipairs(ov.ranges.buttons) do if b.value == "48H" then b.scripts.OnClick(b) end end
-print("  48H:", ov.chart.spec.message or (#ov.chart.spec.points .. " hourly points, labels " .. ov.chart.spec.labelX(ov.chart.spec.from) .. " to " .. ov.chart.spec.labelX(ov.chart.spec.to)))
+
+print("== Hourly ranges")
+-- Hourly prices live in DataExtra.lua; without it (CI) the chart says where they come from.
+if not EXTRA then
+  for _, b in ipairs(ov.ranges.buttons) do if b.value == "48H" then b.scripts.OnClick(b) end end
+  local msg = ov.chart.spec.message
+  print("  48H without DataExtra.lua:", (tostring(msg):gsub("\n", " / ")))
+  check(msg and msg:find("Umbral feed") ~= nil, "hourly ranges explain they need the Umbral feed")
+else
+local hmeta = select(2, ns.Extra.Hourly(13463))
+local scannedHours = {}
+for x = 0, hmeta.n - 1 do if hmeta.scanned[x] then scannedHours[#scannedHours + 1] = date("%H:%M", hmeta.base + x * hmeta.step) end end
+print(string.format("  feed: %d hours from %s, %d scans (header says %s): %s", hmeta.n, date("%d %b %H:%M", hmeta.base), #scannedHours, tostring(hmeta.scans), table.concat(scannedHours, " ")))
+check(#scannedHours == hmeta.scans, "scanned hours found match the feed's scan count")
+for _, rg in ipairs({ "12H", "24H", "48H" }) do
+  for _, b in ipairs(ov.ranges.buttons) do if b.value == rg then b.scripts.OnClick(b) end end
+  local sp, cv = ov.chart.spec, ov.chart.view
+  print(string.format("  %s: %s", rg, sp.message or string.format("x %d..%d, %d points, labels %s .. %s, stats %s",
+    sp.from, sp.to, #sp.points, sp.labelX(sp.from), sp.labelX(sp.to), ov.statText)))
+  check(sp.gaps and cv and cv.n == tonumber(rg:match("%d+")), rg .. " spans " .. rg:match("%d+") .. " hours with gaps on")
+end
+-- Hover the newest hour (scanned) and the one before it (scanned or not).
+local cv = ov.chart.view
+ov.chart.hit.mouse = true
+for _, x in ipairs({ cv.to, cv.to - 1 }) do
+  ov.chart.hover = nil
+  GameTooltip.lines = {}
+  CURSOR_X = (x - cv.from) * cv.bw + cv.bw / 2
+  ov.chart.hit.scripts.OnUpdate(ov.chart.hit)
+  print("  hover hour " .. x .. (hmeta.scanned[x] and " (scanned)" or " (no scan)") .. ":")
+  tip()
+end
+ov.chart.hit.mouse = false
+check(GameTooltip.lines[1] and true, "hourly hover fills the tooltip")
+end
 for _, b in ipairs(ov.ranges.buttons) do if b.value == "30D" then b.scripts.OnClick(b) end end
+
+print("== Vendor prices")
+local M = ns.Market
+print("  Black Lotus: vendor pays", g(M.VendorPrice(13468)), " merchant charges", g(M.MerchantPrice(13468)), " price of", g((M.PriceOf(13468))))
+check(M.VendorPrice(13468) == 1000, "vendor sell price comes from the game, not Auctionator's merchant cache")
+local bl = M.Evaluate({ id = 13468, price = 110000, prev = { 110000, 112000, 111000, 109000 }, qtyNow = 400, qtyPrev = { 400, 420, 380, 410 }, presence = 1 }, { minProfit = 10000, minValue = 0, minLiq = 0, floor = 0 }, ns.Today())
+check(bl.kind ~= "vendor", "Black Lotus at 11g is no vendor flip (" .. tostring(bl.verdict) .. ")")
+local vf = M.Evaluate({ id = 13468, price = 500, prev = {}, qtyNow = 3, presence = 1 }, { minProfit = 1, minValue = 0, minLiq = 0, floor = 0 }, ns.Today())
+check(vf.kind == "vendor" and vf.sell == 1000, "a listing below the 10s sell price is a vendor flip")
+-- Comparing with the auction house needs today's prices from the live feed.
+if EXTRA then
+  local vp, vest = M.PriceOf(18256)
+  print("  Imbued Vial: price of", g(vp), vest and "(vendor)" or "", " auction house", g(ns.Extra.Snap(ns.Extra.MAIN, 18256).mkt))
+  check(vp == 2000 and vest, "Imbued Vial costs the merchant price, cheaper than the auction house")
+  check(select(2, M.PriceOf(13468)) == false, "Black Lotus costs its auction house price, cheaper than the merchant")
+else
+  print("  (no auction house comparison without DataExtra.lua)")
+end
 
 print("== Item tooltip")
 GameTooltip.lines = {}
@@ -307,11 +363,16 @@ for _, t in ipairs(d.tabs.tabs) do if t.id == "market" then t.scripts.OnClick(t)
 print("  -- Market tab")
 sheet(d.pages.market.sheet.lines)
 for _, t in ipairs(d.tabs.tabs) do if t.id == "craft" then t.scripts.OnClick(t) end end
+-- The Crafting tab needs recipes from DataExtra.lua; without it the page is never built.
+local function craftSheet()
+  if d.pages.craft then sheet(d.pages.craft.sheet.lines)
+  else check(not EXTRA, "Crafting tab built"); print("    (no Crafting tab without DataExtra.lua)") end
+end
 print("  -- Crafting tab")
-sheet(d.pages.craft.sheet.lines)
+craftSheet()
 print("  -- Crafting tab, Dreamfoil (a reagent)")
 UI.Select("13463")
-sheet(d.pages.craft.sheet.lines)
+craftSheet()
 for _, t in ipairs(d.tabs.tabs) do if t.id == "overview" then t.scripts.OnClick(t) end end
 
 print("== Search")
@@ -480,7 +541,12 @@ print("  overlays in Auctionator mode:", ov.chart.spec.overlays and #ov.chart.sp
 SlashCmdList.PRICEHISTORY("source external")
 SlashCmdList.PRICEHISTORY("")
 check(not win:IsShown(), "/ph toggles the window closed")
-check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+-- The seed Data.lua (CI) is an old Auctionator snapshot, not an Umbral feed, so it shows no credit.
+if ns.UseFeed() or EXTRA then -- a live feed run must show the credit
+  check(UI.header.credit:GetText():find("Data by Umbral Market") ~= nil, "Umbral credit in the header")
+else
+  check(UI.header.credit:GetText() == "Your Auctionator scans", "no feed: header names Auctionator scans")
+end
 collectgarbage("collect")
 print(string.format("Lua memory at end %.0f MB", collectgarbage("count") / 1024))
 if ERRORS > 0 then print(ERRORS .. " error(s)"); os.exit(1) end

@@ -186,11 +186,35 @@ function E.VariantDays(key)
 end
 
 -- Hourly prices (main house, up to 48 hours) ------------------------------------
+-- The feed only has the hours it scanned itself (none while the PC or server was off), and
+-- writes 0 both for "not listed" and "no scan". Hours where none of a few hundred items has
+-- a price had no scan. Returns { [hour index] = true }, worked out once.
+local scanned
+local function ScannedHours(H)
+  if scanned then return scanned end
+  scanned = {}
+  local seen = 0
+  for k, raw in pairs(H) do
+    if type(k) == "number" and type(raw) == "string" then
+      local i = 0
+      for v in string.gmatch(raw:match("^[^;]*") or "", "%d+") do
+        if v ~= "0" then scanned[i] = true end
+        i = i + 1
+      end
+      seen = seen + 1
+      if seen >= 300 then break end
+    end
+  end
+  return scanned
+end
+
+-- Points { day = hour index, t, price, low, qty, thin } and meta { base, step, n, scans,
+-- scanned = { [hour index] = true } }.
 function E.Hourly(id)
   local H = X.hourly
   if not (H and id and E.Active()) then return {}, nil end
   local raw = H[id]
-  local meta = { base = H.base, step = H.step or 3600, n = H.n or 0, scans = H.scans }
+  local meta = { base = H.base, step = H.step or 3600, n = H.n or 0, scans = H.scans, scanned = ScannedHours(H) }
   if not raw then return {}, meta end
   local segs = {}
   for seg in string.gmatch(raw .. ";", "([^;]*);") do segs[#segs + 1] = seg end

@@ -4,11 +4,18 @@ A WoW: Forever addon (Lua 5.1, interface 16001) plus its price feed, which runs 
 
 ## Making a change
 
+Work happens on GitHub (`karred12-web/PriceHistory`), not only on this PC. Every change lives on a branch pushed to GitHub and lands through a pull request:
+- Start from `origin/main`, on a `claude/<topic>` branch. Never commit to `main` locally, never merge branches locally, and never leave work on a branch that exists only on this PC.
+- Commit and push to the branch as you go; open a draft PR once the first commit is pushed, and mark it ready when the steps below are done. The PR body says what changed, what the tests showed and what still needs checking in the real client.
+- The `Test` workflow (`.github/workflows/test.yml`) is the headless test (step 3). It runs on every PR and push to `main` and must be green.
+- The user merges PRs on GitHub. Don't merge them yourself or enable auto-merge unless asked. After a merge, delete the branch and its worktree.
+- Step 4 needs this PC (the game folder). A cloud session can do every other step and says in the PR that the install is still to do.
+
 1. **Locate.** Find the owning file in *Architecture* below, and read the code you'll touch. Done when you can name every function your change affects.
 2. **Edit.** Follow the *Invariants*. Keep load order and the `ns` sharing intact. Done when the change is complete in every file it touches, including tooltip, list, item page and settings text that describes the behaviour.
-3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, then run it locally (see *Headless test*). Done when it prints `OK`, the output for your feature shows real values from the live feed, and nothing else in the output changed unexpectedly.
+3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, run it locally against the live feed, then push and read the `Test` run (see *Headless test*). Done when the local run prints `OK` with real values from the live feed for your feature, the `Test` run is green, and nothing else in the output changed unexpectedly.
 4. **Install.** Back up the installed copies of the files you changed, then copy the addon files into the game folder (see *Install*). Done when `cmp` shows each installed file is identical to the project copy.
-5. **Report.** Tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes). Commit and push only when the user asks.
+5. **Report.** Push the last commits and update the PR, then tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes), with the PR link.
 
 ## Architecture
 
@@ -64,6 +71,19 @@ python tools/test.py
 ```
 
 To test other feed files, pass them: `python tools/test.py path/to/Data.lua path/to/DataExtra.lua`. Day numbers use the PC's local time zone (Copenhagen time, like the game's realm); don't set `TZ`, since the Windows C runtime misreads zone names like `Europe/Copenhagen` and falls back to UTC.
+
+The `Test` workflow on GitHub runs the same test under `lua5.1` with `TZ=Europe/Copenhagen`:
+
+```sh
+lua5.1 tools/test.lua "$PWD" "$PWD/Data.lua"
+```
+
+Read a run's output with `gh run view <run id> --log` (`gh pr checks <PR>` lists the runs).
+
+CI has only the seed `Data.lua`: an old Auctionator snapshot, with no Umbral credit and no `DataExtra.lua`, because the live feed stays out of git. So:
+- The external (Umbral) source is off. Feed-only features (cross-house, TSM, crafting recipes, variants, hourly) show nothing or are skipped.
+- A check that needs feed data runs only when `EXTRA` (the optional third argument) is given, or when `ns.UseFeed()` is true, like the Crafting tab and header credit checks. When `EXTRA` is given, those checks must still fail if the data is missing.
+- Behaviour that depends on live prices is checked in the real client after the install (step 4). Say so in the PR.
 
 `tools/test.lua` loads the addon files in `.toc` order and mocks the WoW API:
 - Widget methods (capitalized names) are no-ops unless the mock defines them, so the addon's own lowercase fields read as `nil`. The catch: a check like `if frame.Update then` is always true in the mock, so test for your own fields by kind, not by capitalized name.
