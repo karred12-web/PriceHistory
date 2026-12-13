@@ -44,7 +44,7 @@ local HELP = {
   "/ph source [external|auctionator]   switch the data source",
   "/ph tooltip   tooltip lines on or off.   /ph dock   docking at the auction house on or off",
   "/ph ahtab   the auction house tab on or off (after /reload).   /ph minimap   the minimap button",
-  "/ph guild [whisper|guild|off]   how to answer !ph <item> from guild chat (no argument: on or off)",
+  "/ph guild [whisper|guild|off]   how to answer !ph <item> from guild chat (no argument: on or off); /ph guild status",
   "/ph sync   archive Auctionator data now.   /ph reset   reset the window.   /ph reload",
 }
 
@@ -84,6 +84,10 @@ SlashCmdList["PRICEHISTORY"] = function(msg)
   elseif cmd == "ahtab" then
     DB.opts.ahTab = not DB.opts.ahTab
     ns.Print("auction house tab " .. (DB.opts.ahTab and "on" or "off") .. "; it changes after /reload")
+    return
+  elseif cmd == "guild status" then
+    ns.Print("!ph price checks")
+    for _, line in ipairs(UI.Guild.Status()) do print("  " .. line) end
     return
   elseif cmd == "guild" or cmd:match("^guild %a+$") then
     local want = cmd:match("^guild (%a+)$")

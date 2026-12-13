@@ -94,6 +94,7 @@ Only your own faction's auction house shows at first. To see another one (the ot
 | `/ph ahtab` | Turn the auction house tab on or off (after `/reload`) |
 | `/ph tooltip` | Turn the tooltip lines on or off |
 | `/ph guild [whisper\|guild\|off]` | Answer `!ph <item>` from guild chat by whisper, in guild chat, or not at all (no argument turns it on or off) |
+| `/ph guild status` | What the price checks can do right now: settings, your name as others see it, and the game's chat restrictions |
 | `/ph minimap` | Show or hide the minimap button |
 | `/ph reset` | Reset the window's position, size and scale |
 | `/ph sync` | Archive Auctionator's data now (it also runs at login and when the auction house closes) |

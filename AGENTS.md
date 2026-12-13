@@ -61,6 +61,7 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 - **Umbral credit.** Every place that shows Umbral prices carries "Data by Umbral Market", except the `!ph` chat answers in `UI\Guild.lua`: the owner chose to leave it out there (13 Dec 2026), knowing Umbral's terms ask for it wherever prices appear. Don't add it back unasked, and don't extend the exception elsewhere. The feed's `Data.lua` and `DataExtra.lua` stay out of git (Umbral's terms forbid republishing).
 - **No server lookups in bulk passes.** Loops over thousands of items check `Cached(id)` (`C_Item.IsItemDataCachedByID`) before `GetItemInfo` or name and quality lookups. Uncached lookups queue server requests.
 - **Bulk work is spread over frames** with `C_Timer.NewTicker` in chunks of 150 to 400 items, and calls `Series(key, true)` (no cache) to keep memory flat.
+- **Forever's names and chat.** Character names are "First Surname" with no realm: `UnitName("player")` returns the first name and the surname, and chat senders arrive as "First Surname". Use senders exactly as the game gives them (whisper targets, comparisons); never add a realm. `C_ChatInfo.AreOutgoingAddonChatMessagesRestricted()` is true there while guild addon messages still go out, so try the send and read its result (0 is sent). Guild senders arrive as secret values during fights. Chat goes out through `C_ChatInfo.SendChatMessage`; links use quality-named colours (`|cnIQ1:`).
 - **Auctionator is optional.** Every Auctionator call is guarded or wrapped in `pcall`, and an event listener never raises into Auctionator's loop.
 
 ## Headless test
@@ -91,6 +92,7 @@ CI has only the seed `Data.lua`: an old Auctionator snapshot, with no Umbral cre
 - Sizes, parents, `IsVisible`, `OnShow`/`OnHide` and edit box `OnTextChanged` keep state. Frames sized only by anchors report no size, so the interface falls back to default sizes.
 - `C_Timer` runs synchronously.
 - A mock Auctionator holds Dreamfoil with a planted thin day and odd day, plus `Tabs.Register` and the public API (`MultiSearchExact`, `CreateShoppingList`), which record what the addon asks.
+- Chat behaves like Forever's: `UnitName` returns a first name and surname, senders have no realm, the addon-message restricted flag is on, and `C_ChatInfo.SendAddonMessage` returns a result code.
 - `C_Container` mocks a bag. `geterrorhandler` counts errors; the test fails if any are reported.
 - Frames get their `OnUpdate`, `OnEnter` and `OnClick` scripts called directly, to test hovers and buttons. `check(ok, what)` lines print `pass` or `FAIL`.
 
