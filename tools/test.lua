@@ -82,9 +82,16 @@ UnitFactionGroup = function() return "Horde" end
 UnitClass = function() return "Priest", "PRIEST" end
 UnitName = function() return "Tester" end
 Ambiguate = function(name) return (name:gsub("%-.*$", "")) end
--- Guild chat: what the addon sends is recorded.
-local SENT = {}
-SendChatMessage = function(msg, chan) SENT[#SENT + 1] = { msg = msg, chan = chan } end
+-- Guild chat: what the addon sends is recorded. Like Forever's client, chat goes out through
+-- C_ChatInfo.SendChatMessage and there's no global SendChatMessage.
+local SENT, CHAT_LOCKDOWN = {}, false
+C_ChatInfo = {
+  SendChatMessage = function(msg, chan) SENT[#SENT + 1] = { msg = msg, chan = chan } end,
+  InChatMessagingLockdown = function() return CHAT_LOCKDOWN end,
+}
+SendChatMessage = nil
+local SECRET = {}
+issecretvalue = function(v) return SECRET[v] or false end
 RAID_CLASS_COLORS = { PRIEST = { colorStr = "ffffffff" }, WARRIOR = { colorStr = "ffc69b6d" } }
 InCombatLockdown = function() return false end
 Enum = { TooltipDataType = { Item = 0 } }
@@ -421,6 +428,15 @@ check(#r == 0, "the same item isn't answered again within the cooldown")
 r = guild("!PH |cffffffff|Hitem:12360::::::::60:::::|h[Arcanite Bar]|h|r", "Guildie-EU")
 print("  link from a guild member:", r[1] and r[1].msg)
 check(#r == 1 and r[1].msg:find("|Hitem:12360:", 1, true) ~= nil, "answers a shift-clicked link with the link")
+-- Forever's client colours links by quality name (|cnIQ1:) instead of hex: echo the whole link.
+local nlink = "|cnIQ1:|Hitem:20404::::::::60:::::|h[Encrypted Twilight Text]|h|r"
+r = guild("!ph " .. nlink, "Big Sweb-EU")
+print("  quality-named link:", r[1] and r[1].msg)
+check(#r == 1 and r[1].msg:find(nlink, 1, true) ~= nil, "echoes a |cnIQ link whole")
+check(#r == 1 and r[1].msg:find("%[Encrypted Twilight Text%]|h|r %d") ~= nil, "prices Encrypted Twilight Text from its link")
+-- Never echo a broken link: without its colour and |r, the item is named from game data instead.
+r = guild("!ph |Hitem:13444::::::::60:::::|h[Major Mana Potion]|h", "Guildie6-EU")
+check(#r == 1 and not r[1].msg:find("|H", 1, true), "doesn't echo a partial link")
 UI.Guild.Reset()
 -- Someone else's copy answers first: stand down.
 gev.scripts.OnEvent(gev, "CHAT_MSG_GUILD", "!ph 12360", "Guildie-EU")
@@ -433,6 +449,18 @@ print("  unknown:", r[1] and r[1].msg)
 check(#r == 1 and r[1].msg:find("no item called") ~= nil, "says when no item matches")
 r = guild("what does !ph do", "Guildie3-EU")
 check(#r == 0, "only lines starting with !ph are answered")
+CHAT_LOCKDOWN = true
+r = guild("!ph Black Lotus", "Guildie4-EU")
+check(#r == 0, "sends nothing during chat lockdown")
+CHAT_LOCKDOWN = false
+r = guild("!ph Black Lotus", "Guildie4-EU")
+check(#r == 1, "answers again once the lockdown ends")
+UI.Guild.Reset()
+SECRET["!ph Black Lotus"] = true
+r = guild("!ph Black Lotus", "Guildie5-EU")
+check(#r == 0, "ignores chat text it isn't allowed to read (secret values)")
+SECRET["!ph Black Lotus"] = nil
+UI.Guild.Reset()
 SlashCmdList.PRICEHISTORY("guild")
 r = guild("!ph Black Lotus", "Guildie4-EU")
 check(#r == 0 and not UI.Opt("guildReply"), "/ph guild turns the answers off")
