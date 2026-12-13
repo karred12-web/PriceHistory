@@ -5,21 +5,39 @@ A WoW: Forever addon (Lua 5.1, interface 16001) plus its price feed, which runs 
 ## Making a change
 
 1. **Locate.** Find the owning file in *Architecture* below, and read the code you'll touch. Done when you can name every function your change affects.
-2. **Edit.** Follow the *Invariants*. Keep load order and the `ns` sharing intact. Done when the change is complete in every file it touches, including tooltip, insight and list text that describes the behaviour.
+2. **Edit.** Follow the *Invariants*. Keep load order and the `ns` sharing intact. Done when the change is complete in every file it touches, including tooltip, list, item page and settings text that describes the behaviour.
 3. **Test headlessly.** Extend `tools/test.lua` so it exercises the new behaviour, then run it on the pricefeed container (see *Headless test*). Done when it prints `OK`, the output for your feature shows real values from the live feed, and nothing else in the output changed unexpectedly.
 4. **Install.** Back up the installed copies of the files you changed, then copy the addon files into the game folder (see *Install*). Done when `cmp` shows each installed file is identical to the project copy.
 5. **Report.** Tell the user what changed, what the test showed, and what still needs checking in the real client (layout, docking, anything the mock fakes). Commit and push only when the user asks.
 
 ## Architecture
 
-Load order (`PriceHistory.toc`): `Data.lua` → `DataExtra.lua` → `Utility.lua` → `PriceHistory.lua` → `Extra.lua` → `Market.lua`. The files share one addon table, `ns` (`local ADDON, ns = ...`). Later files read earlier exports at runtime, never at load time.
+Load order (`PriceHistory.toc`): `Data.lua` → `DataExtra.lua` → `Utility.lua` → `PriceHistory.lua` → `Extra.lua` → `Market.lua` → `UI\*.lua` (in the order the `.toc` lists them). The files share one addon table, `ns` (`local ADDON, ns = ...`). Later files read earlier exports at runtime, never at load time.
+
+The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface. It talks to the interface through an event bus: `ns.On(event, fn)` and `ns.Fire(event, ...)`. Events: `READY`, `LOGIN`, `SOURCE_CHANGED`, `ARCHIVE_SYNCED`, `AH_SHOW`, `AH_CLOSED`, `AUCTIONATOR_ITEM` (link) and `ITEM_INFO`.
 
 | File | Owns | Exports |
 | --- | --- | --- |
-| `PriceHistory.lua` | Data sources, `Series` (robust daily prices), outlier flags, Auctionator archive, window, graph, tooltips, auction house docking, slash commands, events | `ns.Series`, `Summary`, `Median`, `Money`, `Short`, `Pct`, `AucDB`, `KeyID`, `UseFeed`, `Stamp`, `Data`, `SeedNames`, `GetDB`, `DAY0`, `Today` |
+| `PriceHistory.lua` | Data sources, `Series` (robust daily prices), outlier flags, names and search, Auctionator archive, saved variables, game events | `ns.Series`, `Summary`, `Median`, `Money`, `Short`, `Pct`, `AucDB`, `KeyID`, `UseFeed`, `Stamp`, `Data`, `SeedNames`, `GetDB`, `DAY0`, `Today`, `NameOf`, `IconOf`, `LinkOf`, `QualityHex`, `Learn`, `Search`, `KeyFor`, `SetSource`, `Sync`, `NextData`, `When`, `DayDate`, `On`, `Fire` |
 | `Extra.lua` | Everything read from `DataExtra.lua`: houses, snap, TSM, info, variants, hourly, recipes, professions | `ns.Extra` |
-| `Market.lua` | Category, liquidity, demand outlook, flips, cross-house flips, crafting, snapshot, insight lines | `ns.Market` |
+| `Market.lua` | Category, liquidity, demand outlook, flips, cross-house flips, crafting, snapshot, posting advice | `ns.Market` |
 | `Utility.lua` | Generated: pre-BiS lists by lowercase name, consumable tags | `ns.PrebisByName`, `PrebisIDs`, `TagsByName`, `TagIDs` |
+| `UI\Core.lua` | Theme colours, shared state, the view, detail tab and setting registries | `ns.UI` |
+| `UI\Widgets.lua` | Flat controls built from textures: panel, button, segmented, checkbox, dropdown and menu, search box, tab strip, virtual list, sheet | `UI.Button`, `UI.List`, `UI.Sheet`, ... |
+| `UI\Chart.lua` | The price chart: line or bars, cheapest-buyout ticks, median, other-house overlays, volume strip, hover | `UI.Chart` |
+| `UI\Window.lua` | The app frame: header, navigation rail, list pane, page switching; the window, dock and tab hosts | `UI.Open`, `Toggle`, `Select`, `SetPage`, `Refresh`, `Dock`, `SetHost` |
+| `UI\Views.lua` | The lists: Watchlist, Recent, Flips, Crafting, Market, Bags | view registrations |
+| `UI\Detail.lua` | The item page: header and the Overview, Market and Crafting tabs | detail tab registrations |
+| `UI\Settings.lua` | The settings page and most settings | setting registrations |
+| `UI\AuctionHouse.lua` | Auctionator tab, docking, following Auctionator's selection, AH search, shopping list export | `UI.OpenLink`, `SearchAH`, `ExportShopping` |
+| `UI\Tooltip.lua`, `Minimap.lua`, `Commands.lua` | Item tooltip lines, minimap button, slash commands and keybinding | |
+
+The interface is one app frame (`UI.app`) that moves between three hosts: the standalone window (`PriceHistoryFrame`), the same window docked to the auction house's right edge, and Auctionator's auction house tab (`PriceHistoryAHTab`). It's built on first open and lays itself out from its own size, so every host gets the same features; under 900 pixels wide the rail shows icons only.
+
+To add a feature, register it instead of editing the shell:
+- a list: `UI.RegisterView{ id, label, icon, order, fetch, filters, actions, tip, empty, badge }` (fields are documented in `UI\Core.lua`)
+- an item page tab: `UI.RegisterDetailTab{ id, label, order, build, shown }`; sheet tabs fill a `UI.Sheet` with `Heading`, `Row`, `Text` and `Meter`
+- a setting: `UI.RegisterSetting{ section, sectionOrder, kind, label, get, set, choices, run, text }`
 
 Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suffix key), `"12345:12718"` (Umbral variant `id:bkey`). `KeyID` gets the item ID from any of them.
 
@@ -41,28 +59,30 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 There's no Lua on the PC. The pricefeed container has `lua5.1` and the live feed files:
 
 ```sh
-tar -cf - PriceHistory.lua Market.lua Utility.lua Extra.lua -C tools test.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /srv/pricefeed/Data.lua /srv/pricefeed/DataExtra.lua'"
+tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua UI -C tools test.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /srv/pricefeed/Data.lua /srv/pricefeed/DataExtra.lua'"
 ```
 
 When the PC tray app is the feed, `/srv/pricefeed` goes stale. Send the installed files along and test those instead:
 
 ```sh
 A="/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/PriceHistory"
-tar -cf - PriceHistory.lua Market.lua Utility.lua Extra.lua -C tools test.lua -C "$A" Data.lua DataExtra.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /tmp/phtest/Data.lua /tmp/phtest/DataExtra.lua'"
+tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua UI -C tools test.lua -C "$A" Data.lua DataExtra.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /tmp/phtest/Data.lua /tmp/phtest/DataExtra.lua'"
 ```
 
-`tools/test.lua` mocks the WoW API:
-- Widget methods (capitalized names) are no-ops unless the mock defines them, so the addon's own lowercase fields read as `nil`.
+`tools/test.lua` loads the addon files in `.toc` order and mocks the WoW API:
+- Widget methods (capitalized names) are no-ops unless the mock defines them, so the addon's own lowercase fields read as `nil`. The catch: a check like `if frame.Update then` is always true in the mock, so test for your own fields by kind, not by capitalized name.
+- Sizes, parents, `IsVisible`, `OnShow`/`OnHide` and edit box `OnTextChanged` keep state. Frames sized only by anchors report no size, so the interface falls back to default sizes.
 - `C_Timer` runs synchronously.
-- A mock Auctionator database holds Dreamfoil with a planted thin day and odd day.
-- Frames get their `OnUpdate`, `OnEnter` and `OnClick` scripts called directly, to test hovers and buttons.
+- A mock Auctionator holds Dreamfoil with a planted thin day and odd day, plus `Tabs.Register` and the public API (`MultiSearchExact`, `CreateShoppingList`), which record what the addon asks.
+- `C_Container` mocks a bag. `geterrorhandler` counts errors; the test fails if any are reported.
+- Frames get their `OnUpdate`, `OnEnter` and `OnClick` scripts called directly, to test hovers and buttons. `check(ok, what)` lines print `pass` or `FAIL`.
 
 Add the mock function (in the style of the others) whenever the addon starts using a new WoW API.
 
 ## Install
 
 The game copy lives in `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\PriceHistory\`:
-- Copy the addon files there, after saving the installed versions to a backup folder.
+- Copy the addon files there, including the `UI` folder, after saving the installed versions to a backup folder.
 - Leave `Data.lua` and `DataExtra.lua` in that folder alone; the feed owns them (the tray app, or the homeserver sync task).
 - WoW reads data files only when the UI loads (`/reload`). A new `.toc` entry needs a full client restart.
 
@@ -84,5 +104,7 @@ Before reading or changing the `Data.lua` or `DataExtra.lua` formats, read `feed
 - `Auctionator.Database.db[key]`: `h` (highest lowest price per day), `l` (lowest, only when below `h`) and `a` (quantity). Day keys are strings.
 - `Auctionator.State.CurrentRealm` keys the archive.
 - `Auctionator.SavedState.TimeOfLastGetAllScan` is the last full scan time.
+- `Auctionator.Tabs.Register{ name, textLabel, tabHeader, tabFrameName, tabOrder }` adds an auction house tab. It must run before the auction house first opens (the tabs are built then); the tab frame is created without anchors, so `UI\AuctionHouse.lua` anchors it to its wrapper.
+- `Auctionator.API.v1.MultiSearchExact` and `CreateShoppingList` (caller ID `"PriceHistory"`) drive the Search AH button and the shopping list export. `ConvertToSearchString` takes `maxPrice` in copper.
 - `Auctionator.EventBus:Register(listener, events)` calls `listener:ReceiveEvent(eventName, payload)`. `payload.itemLink` carries the item for `Selling.Events.BagItemClicked`, `Buying.Events.ShowForShopping` and `Buying.Events.AuctionFocussed`.
 - Forever uses the legacy auction house (`AuctionFrame`), and Auctionator's source for it is in `Source_LegacyAH`. Auctionator's own code is in the game's `Interface\AddOns\Auctionator` folder; read it before relying on another internal.
