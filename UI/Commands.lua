@@ -44,7 +44,7 @@ local HELP = {
   "/ph source [external|auctionator]   switch the data source",
   "/ph tooltip   tooltip lines on or off.   /ph dock   docking at the auction house on or off",
   "/ph ahtab   the auction house tab on or off (after /reload).   /ph minimap   the minimap button",
-  "/ph guild   answer !ph <item> in guild chat on or off",
+  "/ph guild [whisper|guild|off]   how to answer !ph <item> from guild chat (no argument: on or off)",
   "/ph sync   archive Auctionator data now.   /ph reset   reset the window.   /ph reload",
 }
 
@@ -85,9 +85,14 @@ SlashCmdList["PRICEHISTORY"] = function(msg)
     DB.opts.ahTab = not DB.opts.ahTab
     ns.Print("auction house tab " .. (DB.opts.ahTab and "on" or "off") .. "; it changes after /reload")
     return
-  elseif cmd == "guild" then
-    DB.opts.guildReply = not DB.opts.guildReply
-    ns.Print("answering !ph in guild chat " .. (DB.opts.guildReply and "on" or "off"))
+  elseif cmd == "guild" or cmd:match("^guild %a+$") then
+    local want = cmd:match("^guild (%a+)$")
+    if want and want ~= "whisper" and want ~= "guild" and want ~= "off" then
+      ns.Print("/ph guild whisper, /ph guild guild or /ph guild off"); return
+    end
+    DB.opts.guildReply = want or (UI.Guild.Mode() == "off" and "whisper" or "off")
+    local mode = UI.Guild.Mode()
+    ns.Print("!ph <item> from guild chat: " .. (mode == "whisper" and "answered by whisper" or mode == "guild" and "answered in guild chat" or "not answered"))
     return
   elseif cmd == "minimap" then
     local show = (DB.opts.minimap or {}).hide and true or false

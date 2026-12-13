@@ -1,9 +1,15 @@
 -- Guild chat price replies: a guild member types "!ph <item>" (a name, an item ID or a
--- shift-clicked link) and Price History answers in guild chat with the item's price, its usual
--- price, supply and when the data was scanned.
+-- shift-clicked link) and Price History answers with the item's price, its usual price, supply
+-- and when the data was scanned, by whisper or in guild chat (Settings > Guild chat).
 --
--- Several guild members may run the addon. The asker's own client answers at once; everyone
--- else waits a moment and stays quiet if another "[PH]" answer shows up first.
+-- Several guild members may run the addon, and whispers can't be seen by the others, so the
+-- copies agree over hidden addon messages (prefix "PriceHistory") on who answers:
+--   * Every copy that will answer sends a claim for the request, "C:0:<request id>", waits
+--     G.WAIT seconds for the others' claims, and the claimant whose "Name-Realm" sorts first
+--     answers.
+--   * The asker's own copy answers at once (in the chat frame, or in guild chat) and sends
+--     "C:1:<request id>", which makes every other copy stand down.
+-- The request id is a hash of the asker and the request text, the same on every copy.
 
 local ADDON, ns = ...
 local UI = ns.UI
@@ -12,22 +18,43 @@ local G = {}
 UI.Guild = G
 
 G.PREFIX = "[PH] "
+G.COMM = "PriceHistory" -- addon message prefix for claims
 G.MAX = 255            -- the longest chat message the server takes
-G.ITEM_COOLDOWN = 20   -- seconds before the same item is answered again
+G.WAIT = 1.5           -- seconds to collect claims before the winner answers
+G.ITEM_COOLDOWN = 20   -- seconds before one member's same request is answered again
 G.ASKER_COOLDOWN = 3   -- seconds between answers to one guild member
 
-local lastItem, lastAsker, pending = {}, {}, {}
+local seen, lastAsker, claims = {}, {}, {}
 
-local function Me()
-  local n = UnitName and UnitName("player")
-  return n
+local function Realm()
+  local r = GetNormalizedRealmName and GetNormalizedRealmName()
+  if not r and GetRealmName then r = (GetRealmName() or ""):gsub("[%s%-]", "") end
+  return r or ""
 end
 
--- "Name-Realm" and "Name" are the same guild member.
-local function Short(name)
-  if not name then return nil end
-  if Ambiguate then return Ambiguate(name, "none") end
-  return (name:gsub("%-.*$", ""))
+-- "Name" and "Name-Realm" are the same guild member: always compare "Name-Realm".
+local function Full(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  if name:find("-", 1, true) then return name end
+  return name .. "-" .. Realm()
+end
+local function Me() return Full(UnitName and UnitName("player")) end
+G.Full, G.Me = Full, Me
+
+-- Where answers go: "whisper", "guild" or "off".
+function G.Mode()
+  local v = UI.Opt("guildReply")
+  if v == true or v == "whisper" then return "whisper" end
+  if v == "guild" then return "guild" end
+  return "off"
+end
+
+-- The same short id on every copy for one member's request.
+function G.ReqID(asker, q)
+  local h = 5381
+  local str = tostring(asker) .. "\n" .. strtrim(q or ""):lower()
+  for i = 1, #str do h = (h * 33 + str:byte(i)) % 4294967296 end
+  return string.format("%08x", h)
 end
 
 local function Age(secs)
@@ -123,62 +150,109 @@ end
 local function Secret(v) return issecretvalue and issecretvalue(v) and true or false end
 
 local warned
-local function Send(msg)
+local function Send(msg, chan, target)
   local send = ChatSender()
   if not send then
     if not warned then warned = true; ns.Print("can't answer !ph: this client has no way for addons to send chat") end
     return false
   end
   if G.Locked() then return false end
-  send(msg, "GUILD")
+  send(msg, chan, nil, target)
   return true
 end
 
--- A guild chat line: answer "!ph <item>", and stand down when someone else answered first.
-function G.OnGuildMessage(msg, author)
-  if Secret(msg) or Secret(author) or type(msg) ~= "string" then return end
-  local who, me = Short(author), Me()
-  if msg:sub(1, #G.PREFIX) == G.PREFIX then
-    -- Another member answered: drop our pending answer for the same item.
-    if who ~= me then
-      for k, p in pairs(pending) do
-        if msg:find(p.match, 1, true) then p.cancelled = true; pending[k] = nil end
-      end
-    end
-    return
+-- Tell the other copies we'll answer this request. False when addon messages can't be sent,
+-- so we can't agree with the others and stay quiet instead of answering twice.
+local function Claim(id, asker)
+  local C = C_ChatInfo
+  if not (C and C.SendAddonMessage) then return false end
+  local f = C.AreOutgoingAddonChatMessagesRestricted
+  if f then
+    local ok, v = pcall(f)
+    if ok and not Secret(v) and v == true then return false end
   end
-  if not UI.Opt("guildReply") or G.Locked() then return end
-  local q = msg:match("^%s*![Pp][Hh]%s+(.+)$")
-  if not q then return end
-  local reply, key = G.Answer(q)
-  if not reply then return end
-  local now = GetTime()
-  local id = key or q:lower()
-  if lastItem[id] and now - lastItem[id] < G.ITEM_COOLDOWN then return end
-  if who and lastAsker[who] and now - lastAsker[who] < G.ASKER_COOLDOWN then return end
-  if pending[id] then return end
-  local p = { match = key and ("[" .. ns.NameOf(key) .. "]") or ("\"" .. q:sub(1, 60) .. "\"") }
-  pending[id] = p
-  local function Go()
-    if p.cancelled then return end
-    pending[id] = nil
-    if Send(reply) then lastItem[id], lastAsker[who or ""] = GetTime(), GetTime() end
-  end
-  if who == me then Go()
-  else C_Timer.After(1 + math.random() * 2, Go) end
+  C.SendAddonMessage(G.COMM, "C:" .. (asker and "1" or "0") .. ":" .. id, "GUILD")
+  return true
 end
 
--- Forget cooldowns (the headless test asks the same items again).
-function G.Reset() wipe(lastItem); wipe(lastAsker); wipe(pending) end
+local function Claims(id)
+  local now = GetTime()
+  for k, c in pairs(claims) do if now - c.t > 30 then claims[k] = nil end end
+  local c = claims[id]
+  if not c then c = { t = now, names = {} }; claims[id] = c end
+  return c
+end
 
+-- The claimant that answers: the asker's own copy, else the first "Name-Realm".
+function G.Winner(c)
+  if c.asker then return nil end
+  local best
+  for name in pairs(c.names) do if not best or name < best then best = name end end
+  return best
+end
+
+local function Deliver(reply, asker, own)
+  if G.Mode() == "guild" then return Send(reply, "GUILD") end
+  if own then -- our own question: show the answer here instead of whispering ourselves
+    local f = DEFAULT_CHAT_FRAME
+    if f and f.AddMessage then f:AddMessage(reply) else print(reply) end
+    return true
+  end
+  return Send(reply, "WHISPER", asker)
+end
+
+-- A guild chat line: answer "!ph <item>" if this copy wins the claim.
+function G.OnGuildMessage(msg, author)
+  if Secret(msg) or Secret(author) or type(msg) ~= "string" then return end
+  if G.Mode() == "off" or G.Locked() then return end
+  local q = msg:match("^%s*![Pp][Hh]%s+(.+)$")
+  local asker, me = Full(author), Me()
+  if not (q and asker) then return end
+  local id, now = G.ReqID(asker, q), GetTime()
+  if seen[id] and now - seen[id] < G.ITEM_COOLDOWN then return end
+  if lastAsker[asker] and now - lastAsker[asker] < G.ASKER_COOLDOWN then return end
+  seen[id], lastAsker[asker] = now, now
+  local reply = G.Answer(q)
+  if not reply then return end
+  if asker == me then
+    Claim(id, true)
+    Deliver(reply, asker, true)
+    return
+  end
+  local c = Claims(id)
+  if c.asker then return end
+  if not Claim(id, false) then return end
+  c.names[me] = true
+  C_Timer.After(G.WAIT, function()
+    if G.Winner(c) == me then Deliver(reply, asker, false) end
+    if claims[id] == c then claims[id] = nil end
+  end)
+end
+
+-- Another copy's claim.
+function G.OnAddonMessage(prefix, text, _, sender)
+  if prefix ~= G.COMM or Secret(text) or Secret(sender) or type(text) ~= "string" then return end
+  local flag, id = text:match("^C:([01]):(%x+)$")
+  local who = Full(sender)
+  if not id or not who or who == Me() then return end
+  local c = Claims(id)
+  if flag == "1" then c.asker = true else c.names[who] = true end
+end
+
+-- Forget cooldowns and claims (the headless test asks the same items again).
+function G.Reset() wipe(seen); wipe(lastAsker); wipe(claims) end
+
+if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(G.COMM) end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("CHAT_MSG_GUILD")
-ev:SetScript("OnEvent", function(_, _, msg, author)
-  local ok, err = pcall(G.OnGuildMessage, msg, author)
+ev:RegisterEvent("CHAT_MSG_ADDON")
+ev:SetScript("OnEvent", function(_, event, ...)
+  local ok, err = pcall(event == "CHAT_MSG_ADDON" and G.OnAddonMessage or G.OnGuildMessage, ...)
   if not ok then geterrorhandler()(err) end
 end)
 
-UI.RegisterSetting({ section = "Guild chat", sectionOrder = 35, kind = "toggle", order = 10,
-  label = "Answer !ph <item> in guild chat with prices",
-  tip = "When a guild member types !ph and an item name, ID or link, reply in guild chat with its price, usual price, supply and when it was scanned. If several members run Price History, only one answers.",
-  get = function() return UI.Opt("guildReply") end, set = function(v) UI.SetOpt("guildReply", v) end })
+G.MODES = { { value = "whisper", text = "By whisper" }, { value = "guild", text = "In guild chat" }, { value = "off", text = "Off" } }
+UI.RegisterSetting({ section = "Guild chat", sectionOrder = 35, kind = "choice", order = 10, label = "Answer !ph <item>", width = 150,
+  tip = "When a guild member types !ph and an item name, ID or link, answer with its price, usual price, supply and when it was scanned: by whisper to them, or in guild chat. Your own questions are answered in your chat window (by whisper) or in guild chat. If several members run Price History, only one answers.",
+  choices = function() return G.MODES, G.Mode() end,
+  set = function(v) UI.SetOpt("guildReply", v) end })
