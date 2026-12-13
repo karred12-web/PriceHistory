@@ -16,6 +16,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 - **Watchlist**, **Recent** and search (by name or item ID; shift-click an item into the search box to open it).
 - **Flips**, with filters for the kind (repost, cross-house, vendor), minimum value, minimum profit and liquidity.
 - **Crafting**, filtered to your recipes or all, and to one profession.
+- **Raid**: the consumables a spec brings to Barrow Deeps, Hyjal Summit or Onyxia's Lair, as essentials or a full min-max kit, with how many to buy for the raid's length and boss count and what the kit costs today. Opens on your class; send the kit to an Auctionator shopping list. `/ph raid`.
 - **Market**: the newest scan as biggest moves, risers, fallers, most valuable or most listed.
 - **Bags**: what the tradeable items in your bags are worth at market price.
 - Rows show the item, a detail line (buy and repost prices, the recipe's cost, units listed) and the profit or price with its change. Hover for the full breakdown; right-click to watch, link, or search the auction house.

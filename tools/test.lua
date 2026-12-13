@@ -78,6 +78,8 @@ time, date = os.time, os.date
 GetCursorPosition = function() return CURSOR_X or 0, 0 end
 GetRealmName = function() return "Test" end
 UnitFactionGroup = function() return "Horde" end
+UnitClass = function() return "Priest", "PRIEST" end
+RAID_CLASS_COLORS = { PRIEST = { colorStr = "ffffffff" }, WARRIOR = { colorStr = "ffc69b6d" } }
 InCombatLockdown = function() return false end
 Enum = { TooltipDataType = { Item = 0 } }
 local tooltipCB
@@ -317,6 +319,68 @@ UI.listPane.search:SetText("dreamf")
 print("  status:", UI.listPane.status:GetText())
 rows(2)
 UI.listPane.search:SetText("")
+
+print("== Raid view")
+SlashCmdList.PRICEHISTORY("raid")
+local rv = UI.viewById.raid
+check(UI.page == "raid", "/ph raid opens the Raid view")
+check(UI.RaidSpec().class == "PRIEST", "kit starts on the player's class (" .. UI.RaidSpec().name .. ")")
+print("  status:", UI.listPane.status:GetText())
+rows(12)
+UI.list.rows[1].scripts.OnEnter(UI.list.rows[1])
+print("  row 1 tooltip:")
+tip()
+-- Every spec, raid and depth builds; print the totals and what has no price.
+local nospec, bad = {}, 0
+for _, sp in ipairs(ns.Raid.SPECS) do
+  local parts = {}
+  for _, r in ipairs(ns.Raid.RAIDS) do
+    for _, dp in ipairs({ "ess", "full" }) do
+      local lines, total, missing = ns.Raid.Kit(sp.id, r.id, dp)
+      local flasks = 0
+      for _, l in ipairs(lines) do
+        if l.entry.cat == "Flask" then flasks = flasks + 1 end
+        if not l.total then nospec[ns.NameOf(tostring(l.id))] = true end
+        if l.n < 1 then bad = bad + 1 end
+      end
+      if flasks ~= 1 then bad = bad + 1; print("  FLASKS " .. flasks .. ": " .. sp.id .. " " .. r.id .. " " .. dp) end
+      parts[#parts + 1] = string.format("%s/%s %s%s", r.id, dp, g(total), missing > 0 and ("+" .. missing .. "?") or "")
+    end
+  end
+  print(string.format("  %-28s %s", sp.class .. " " .. sp.name, table.concat(parts, "  ")))
+end
+check(bad == 0, "every kit has exactly one flask and positive counts")
+local np = {}
+for n in pairs(nospec) do np[#np + 1] = n end
+table.sort(np)
+print("  no price in any kit:", #np > 0 and table.concat(np, ", ") or "none")
+-- Warrior, Fury, Hyjal, full kit: two weapons, natural flask, protection potions.
+rv.filters[1].pick("WARRIOR"); rv.filters[3].pick("hyjal"); rv.filters[4].pick("full"); UI.RefreshList()
+check(UI.RaidSpec().id == "arms", "picking a class resets the spec to its first")
+rv.filters[2].pick("fury"); UI.RefreshList()
+print("  Fury, Hyjal Summit, full:", UI.listPane.status:GetText())
+rows(16)
+local fl, ston = {}, nil
+for _, it in ipairs(UI.list.items) do
+  fl[it.key] = it.count
+end
+check(fl["274275"] == 2 and not fl["13510"], "Hyjal uses the natural flask, 2 for 3 hours")
+check(fl["18262"] == 12 and not fl["12404"], "full kit: Elemental Sharpening Stone for both weapons (6 x 2)")
+check(fl["13458"] == 2, "Hyjal adds 2 Greater Nature Protection Potions")
+rv.filters[3].pick("ony"); rv.filters[4].pick("ess"); UI.RefreshList()
+print("  Fury, Onyxia, essentials:", UI.listPane.status:GetText())
+rows(8)
+fl = {}
+for _, it in ipairs(UI.list.items) do fl[it.key] = it.count end
+check(fl["13510"] == 1 and not fl["274275"], "Onyxia swaps to Flask of the Titans")
+check(not fl["13457"], "fire protection for non-tanks is full kit only")
+rv.filters[2].pick("protwarr"); UI.RefreshList()
+fl = {}
+for _, it in ipairs(UI.list.items) do fl[it.key] = it.count end
+check(fl["13457"] == 2, "Onyxia tanks bring 2 Greater Fire Protection Potions")
+rv.actions[1].run(UI.list.items)
+print("  raid kit shopping list:", table.concat(AUC.lists["Price History raid kit"] or {}, ", "))
+rv.filters[1].pick("PRIEST"); rv.filters[3].pick("barrow"); UI.RefreshList()
 
 print("== Bags view")
 SlashCmdList.PRICEHISTORY("bags")

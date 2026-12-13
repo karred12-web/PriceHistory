@@ -33,13 +33,14 @@ if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil,
 local PAGES = {
   watch = "watch", watchlist = "watch", recent = "recent", flips = "flips", deals = "flips",
   craft = "craft", crafting = "craft", latest = "market", market = "market", bags = "bags",
+  raid = "raid", kit = "raid", consumables = "raid",
   settings = "settings", options = "settings", config = "settings",
 }
 
 local HELP = {
   "/ph   open or close the window, or open the item under your mouse",
   "/ph <name, id or shift-clicked link>   open an item, or search",
-  "/ph watch | recent | flips | craft | market | bags | settings   open a page",
+  "/ph watch | recent | flips | craft | raid | market | bags | settings   open a page",
   "/ph source [external|auctionator]   switch the data source",
   "/ph tooltip   tooltip lines on or off.   /ph dock   docking at the auction house on or off",
   "/ph ahtab   the auction house tab on or off (after /reload).   /ph minimap   the minimap button",

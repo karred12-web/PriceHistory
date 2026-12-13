@@ -12,7 +12,7 @@ A WoW: Forever addon (Lua 5.1, interface 16001) plus its price feed, which runs 
 
 ## Architecture
 
-Load order (`PriceHistory.toc`): `Data.lua` → `DataExtra.lua` → `Utility.lua` → `PriceHistory.lua` → `Extra.lua` → `Market.lua` → `UI\*.lua` (in the order the `.toc` lists them). The files share one addon table, `ns` (`local ADDON, ns = ...`). Later files read earlier exports at runtime, never at load time.
+Load order (`PriceHistory.toc`): `Data.lua` → `DataExtra.lua` → `Utility.lua` → `PriceHistory.lua` → `Extra.lua` → `Market.lua` → `Raid.lua` → `UI\*.lua` (in the order the `.toc` lists them). The files share one addon table, `ns` (`local ADDON, ns = ...`). Later files read earlier exports at runtime, never at load time.
 
 The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface. It talks to the interface through an event bus: `ns.On(event, fn)` and `ns.Fire(event, ...)`. Events: `READY`, `LOGIN`, `SOURCE_CHANGED`, `ARCHIVE_SYNCED`, `AH_SHOW`, `AH_CLOSED`, `AUCTIONATOR_ITEM` (link) and `ITEM_INFO`.
 
@@ -21,12 +21,13 @@ The data layer (`PriceHistory.lua`, `Extra.lua`, `Market.lua`) has no interface.
 | `PriceHistory.lua` | Data sources, `Series` (robust daily prices), outlier flags, names and search, Auctionator archive, saved variables, game events | `ns.Series`, `Summary`, `Median`, `Money`, `Short`, `Pct`, `AucDB`, `KeyID`, `UseFeed`, `Stamp`, `Data`, `SeedNames`, `GetDB`, `DAY0`, `Today`, `NameOf`, `IconOf`, `LinkOf`, `QualityHex`, `Learn`, `Search`, `KeyFor`, `SetSource`, `Sync`, `NextData`, `When`, `DayDate`, `On`, `Fire` |
 | `Extra.lua` | Everything read from `DataExtra.lua`: houses, snap, TSM, info, variants, hourly, recipes, professions | `ns.Extra` |
 | `Market.lua` | Category, liquidity, demand outlook, flips, cross-house flips, crafting, snapshot, posting advice | `ns.Market` |
+| `Raid.lua` | Raid consumable kits per spec, role and raid (Barrow Deeps, Hyjal Summit, Onyxia's Lair): which items, how many, priced with `Market.PriceOf` | `ns.Raid` |
 | `Utility.lua` | Generated: pre-BiS lists by lowercase name, consumable tags | `ns.PrebisByName`, `PrebisIDs`, `TagsByName`, `TagIDs` |
 | `UI\Core.lua` | Theme colours, shared state, the view, detail tab and setting registries | `ns.UI` |
 | `UI\Widgets.lua` | Flat controls built from textures: panel, button, segmented, checkbox, dropdown and menu, search box, tab strip, virtual list, sheet | `UI.Button`, `UI.List`, `UI.Sheet`, ... |
 | `UI\Chart.lua` | The price chart: line or bars, cheapest-buyout ticks, median, other-house overlays, volume strip, hover | `UI.Chart` |
 | `UI\Window.lua` | The app frame: header, navigation rail, list pane, page switching; the window, dock and tab hosts | `UI.Open`, `Toggle`, `Select`, `SetPage`, `Refresh`, `Dock`, `SetHost` |
-| `UI\Views.lua` | The lists: Watchlist, Recent, Flips, Crafting, Market, Bags | view registrations |
+| `UI\Views.lua` | The lists: Watchlist, Recent, Flips, Crafting, Raid, Market, Bags | view registrations |
 | `UI\Detail.lua` | The item page: header and the Overview, Market and Crafting tabs | detail tab registrations |
 | `UI\Settings.lua` | The settings page and most settings | setting registrations |
 | `UI\AuctionHouse.lua` | Auctionator tab, docking, following Auctionator's selection, AH search, shopping list export | `UI.OpenLink`, `SearchAH`, `ExportShopping` |
@@ -59,14 +60,14 @@ Item keys are strings: `"12345"` (item), `"gr:12345:7"` (Auctionator random-suff
 There's no Lua on the PC. The pricefeed container has `lua5.1` and the live feed files:
 
 ```sh
-tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua UI -C tools test.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /srv/pricefeed/Data.lua /srv/pricefeed/DataExtra.lua'"
+tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua Raid.lua UI -C tools test.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /srv/pricefeed/Data.lua /srv/pricefeed/DataExtra.lua'"
 ```
 
 When the PC tray app is the feed, `/srv/pricefeed` goes stale. Send the installed files along and test those instead:
 
 ```sh
 A="/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/PriceHistory"
-tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua UI -C tools test.lua -C "$A" Data.lua DataExtra.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /tmp/phtest/Data.lua /tmp/phtest/DataExtra.lua'"
+tar -cf - PriceHistory.toc PriceHistory.lua Market.lua Utility.lua Extra.lua Raid.lua UI -C tools test.lua -C "$A" Data.lua DataExtra.lua | ssh homeserver "pct exec 103 -- sh -c 'rm -rf /tmp/phtest && mkdir -p /tmp/phtest && tar --no-same-owner -xf - -C /tmp/phtest && cd /tmp/phtest && TZ=Europe/Copenhagen lua5.1 test.lua /tmp/phtest /tmp/phtest/Data.lua /tmp/phtest/DataExtra.lua'"
 ```
 
 `tools/test.lua` loads the addon files in `.toc` order and mocks the WoW API:

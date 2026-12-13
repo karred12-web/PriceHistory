@@ -1,4 +1,4 @@
--- List views for the left pane: Watchlist, Recent, Flips, Crafting, Market and Bags.
+-- List views for the left pane: Watchlist, Recent, Flips, Crafting, Raid, Market and Bags.
 -- Each is a UI.RegisterView entry; see UI\Core.lua for the fields.
 
 local ADDON, ns = ...
@@ -239,6 +239,102 @@ UI.RegisterView({
     return "No profitable crafts match your filters."
   end,
   tip = function(tt, it) if it.data then UI.CraftTip(tt, it.data) end end,
+})
+
+-- Raid consumables ----------------------------------------------------------------------------------
+-- What a spec brings to a raid and what it costs at today's prices. Kits live in Raid.lua.
+local function ClassHex(token)
+  local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+  if c and c.colorStr then return "|c" .. c.colorStr end
+  if c and c.r then return UI.Hex({ c.r, c.g, c.b }) end
+  return UI.WHITE
+end
+
+local function RaidClass() return UI.Opt("raidClass") or ns.Raid.PlayerClass() end
+local function RaidSpec()
+  local s = ns.Raid.specById[UI.Opt("raidSpec") or ""]
+  if s and s.class == RaidClass() then return s end
+  return ns.Raid.SpecsOf(RaidClass())[1]
+end
+UI.RaidSpec = RaidSpec
+
+UI.RegisterView({
+  id = "raid", label = "Raid", order = 45,
+  icon = "Interface\\Icons\\INV_Potion_62",
+  tip = "Raid consumables for your spec, priced from the latest scan",
+  filters = {
+    { label = "Class", width = 118, tip = "Whose kit to show. Starts on your character's class.",
+      choices = function()
+        local out = {}
+        for _, c in ipairs(ns.Raid.CLASSES) do out[#out + 1] = { value = c[1], text = ClassHex(c[1]) .. c[2] .. "|r" } end
+        return out, RaidClass()
+      end,
+      pick = function(v) UI.SetOpt("raidClass", v); UI.SetOpt("raidSpec", nil) end },
+    { label = "Spec", width = 150, tip = "The spec's role decides the flask, elixirs, food and potions",
+      choices = function()
+        local out = {}
+        for _, s in ipairs(ns.Raid.SpecsOf(RaidClass())) do out[#out + 1] = { value = s.id, text = s.name } end
+        return out, RaidSpec().id
+      end,
+      pick = function(v) UI.SetOpt("raidSpec", v) end },
+    { label = "Raid", width = 150, tip = "Sets how many of each to bring (raid length and bosses) and adds that raid's protection potions",
+      choices = function()
+        local out = {}
+        for _, r in ipairs(ns.Raid.RAIDS) do out[#out + 1] = { value = r.id, text = r.name } end
+        return out, UI.Opt("raidId") or ns.Raid.RAIDS[1].id
+      end,
+      pick = function(v) UI.SetOpt("raidId", v) end },
+    { label = "Kit", width = 110, tip = "Essentials: flask, main elixirs, food, weapon buff and the main potion. Full: everything a min-maxing raider brings.",
+      choices = function()
+        return { { value = "ess", text = "Essentials" }, { value = "full", text = "Full" } }, UI.Opt("raidDepth") or "ess"
+      end,
+      pick = function(v) UI.SetOpt("raidDepth", v) end },
+  },
+  fetch = function()
+    local spec = RaidSpec()
+    local lines, total, missing, raid = ns.Raid.Kit(spec.id, UI.Opt("raidId"), UI.Opt("raidDepth") or "ess")
+    local items = {}
+    for _, l in ipairs(lines) do
+      items[#items + 1] = { key = tostring(l.id), data = l, count = l.n,
+        right = l.total and ns.Short(l.total) or UI.FAINT .. "no price|r",
+        right2 = UI.GREY .. "x" .. l.n .. "|r",
+        sub = l.entry.cat .. "  ·  " .. ns.Raid.UsageText(l.entry) .. (l.unit and ("  ·  " .. ns.Short(l.unit) .. (l.est and "*" or "") .. " each") or "") }
+    end
+    local hrs = raid.minutes >= 60 and ((raid.minutes / 60) .. "h") or (raid.minutes .. "m")
+    return items, "~" .. ns.Short(total) .. (missing > 0 and ("+" .. missing .. "?") or "") .. "  ·  " .. raid.name .. ", " .. hrs .. ", " .. raid.bosses .. (raid.bosses == 1 and " boss" or " bosses")
+  end,
+  empty = "No kit for this spec.",
+  tip = function(tt, it)
+    local l = it.data
+    if not l then return end
+    local spec = RaidSpec()
+    tt:AddLine(" ")
+    tt:AddLine(spec.name .. " " .. ns.Raid.ROLE_LABEL[spec.role]:lower() .. ": " .. l.entry.note, 1, 0.82, 0, true)
+    tt:AddDoubleLine("Bring", l.n .. "  (" .. ns.Raid.UsageText(l.entry) .. ")", 1, 1, 1, 1, 1, 1)
+    if l.unit then
+      tt:AddDoubleLine("Each", ns.Money(l.unit) .. (l.est and " (vendor)" or ""), 1, 1, 1, 1, 1, 1)
+      tt:AddDoubleLine("Total", ns.Money(l.total), 1, 1, 1, 1, 0.82, 0)
+    else
+      tt:AddLine("No recent price on your auction house.", 1, 0.55, 0.15)
+    end
+    if l.alts then
+      local names = {}
+      for _, id in ipairs(l.alts) do if id ~= l.id then names[#names + 1] = ns.NameOf(tostring(id)) end end
+      tt:AddLine((l.entry.best and "Best one with a price; the others: " or "Cheapest of the same buff; also works: ")
+        .. table.concat(names, ", "), 0.6, 0.6, 0.6, true)
+    end
+    local c = ns.Extra and ns.Extra.has and ns.Market.CraftFor(l.id)
+    if c and c.qty and c.qty > 0 then
+      tt:AddDoubleLine("Craft for (" .. ns.Extra.ProfName(c.prof) .. ")", ns.Money(c.cost / c.qty) .. " each" .. (c.est and " *" or ""), 0.6, 0.8, 1, 0.6, 0.8, 1)
+    end
+    if l.est then tt:AddLine("(vendor) = estimated vendor price.", 0.5, 0.5, 0.5) end
+    if ns.UseFeed() then tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5) end
+  end,
+  actions = {
+    { text = "Shopping list", tip = "Send this kit to an Auctionator shopping list called \"Price History raid kit\"",
+      shown = function() return UI.CanExport() end,
+      run = function(items) UI.ExportShopping("Price History raid kit", items) end },
+  },
 })
 
 -- Market (latest snapshot) -----------------------------------------------------------------------
