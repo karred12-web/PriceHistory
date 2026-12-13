@@ -23,6 +23,7 @@ function Obj:HookScript(n, fn)
   self.scripts[n] = old and function(...) old(...); fn(...) end or fn
 end
 function Obj:GetScript(n) return self.scripts[n] end
+function Obj:RegisterEvent(e) self.events = self.events or {}; self.events[e] = true end
 function Obj:SetText(t)
   self.text_ = t; self.lines = { t }
   if self.isEdit and self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
@@ -79,6 +80,11 @@ GetCursorPosition = function() return CURSOR_X or 0, 0 end
 GetRealmName = function() return "Test" end
 UnitFactionGroup = function() return "Horde" end
 UnitClass = function() return "Priest", "PRIEST" end
+UnitName = function() return "Tester" end
+Ambiguate = function(name) return (name:gsub("%-.*$", "")) end
+-- Guild chat: what the addon sends is recorded.
+local SENT = {}
+SendChatMessage = function(msg, chan) SENT[#SENT + 1] = { msg = msg, chan = chan } end
 RAID_CLASS_COLORS = { PRIEST = { colorStr = "ffffffff" }, WARRIOR = { colorStr = "ffc69b6d" } }
 InCombatLockdown = function() return false end
 Enum = { TooltipDataType = { Item = 0 } }
@@ -349,6 +355,55 @@ print("== Item tooltip")
 GameTooltip.lines = {}
 tooltipCB(GameTooltip, { id = 13463 })
 tip()
+
+print("== Guild chat: !ph <item>")
+local gev
+for _, fr in ipairs(frames) do if fr.events and fr.events.CHAT_MSG_GUILD then gev = fr end end
+check(gev ~= nil, "a frame listens to guild chat")
+local function guild(msg, author)
+  local before = #SENT
+  gev.scripts.OnEvent(gev, "CHAT_MSG_GUILD", msg, author)
+  RunTimers()
+  local out = {}
+  for i = before + 1, #SENT do out[#out + 1] = SENT[i] end
+  return out
+end
+check(UI.Opt("guildReply") == true, "guild answers are on by default")
+local r = guild("!ph Dreamfoil", "Tester-EU")
+print("  own ask:", r[1] and r[1].msg)
+check(#r == 1 and r[1].chan == "GUILD", "answers the player's own !ph in guild chat")
+local m = r[1] and r[1].msg or ""
+check(m:find("^%[PH%] %[Dreamfoil%] ") ~= nil, "reply names the item")
+check(m:find("as of %d%d %a%a%a") ~= nil, "reply carries a timestamp")
+check(#m <= 255, "reply fits in one chat message (" .. #m .. " chars)")
+local sum = ns.Summary(ns.Series("13463"))
+check(m:find(ns.Short(sum.last.price), 1, true) ~= nil, "reply shows the current price " .. ns.Short(sum.last.price))
+if ns.UseFeed() then
+  check(m:find("Data by Umbral Market", 1, true) ~= nil, "Umbral prices carry the credit")
+  check(m:find("%d%d:%d%d %(") ~= nil, "feed reply has the scan time and its age")
+end
+r = guild("!ph Dreamfoil", "Tester-EU")
+check(#r == 0, "the same item isn't answered again within the cooldown")
+r = guild("!PH |cffffffff|Hitem:12360::::::::60:::::|h[Arcanite Bar]|h|r", "Guildie-EU")
+print("  link from a guild member:", r[1] and r[1].msg)
+check(#r == 1 and r[1].msg:find("|Hitem:12360:", 1, true) ~= nil, "answers a shift-clicked link with the link")
+UI.Guild.Reset()
+-- Someone else's copy answers first: stand down.
+gev.scripts.OnEvent(gev, "CHAT_MSG_GUILD", "!ph 12360", "Guildie-EU")
+gev.scripts.OnEvent(gev, "CHAT_MSG_GUILD", "[PH] [Arcanite Bar] 50g · as of 13 Dec 20:00 (1h ago)", "Other-EU")
+local before = #SENT
+RunTimers()
+check(#SENT == before, "stays quiet when another member answered the same item")
+r = guild("!ph zzqxnotanitem", "Guildie2-EU")
+print("  unknown:", r[1] and r[1].msg)
+check(#r == 1 and r[1].msg:find("no item called") ~= nil, "says when no item matches")
+r = guild("what does !ph do", "Guildie3-EU")
+check(#r == 0, "only lines starting with !ph are answered")
+SlashCmdList.PRICEHISTORY("guild")
+r = guild("!ph Black Lotus", "Guildie4-EU")
+check(#r == 0 and not UI.Opt("guildReply"), "/ph guild turns the answers off")
+SlashCmdList.PRICEHISTORY("guild")
+UI.Guild.Reset()
 
 print("== Flips view")
 SlashCmdList.PRICEHISTORY("flips")
