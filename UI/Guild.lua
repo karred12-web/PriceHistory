@@ -129,9 +129,10 @@ function G.Answer(q)
   if last.qty then supply[#supply + 1] = last.qty .. " listed" end
   if t then supply[#supply + 1] = "~" .. ns.Market.Count(t.sold) .. " sold/day" end
   if #supply > 0 then optional[#optional + 1] = table.concat(supply, ", ") end
-  local umbral = last.src == "feed" or t ~= nil
-  local tail = "as of " .. G.Timestamp(last) .. (umbral and " · Data by Umbral Market" or " · Auctionator scans")
-  -- The timestamp and credit always go out; drop optional parts that don't fit.
+  -- No Umbral credit in chat answers (the owner's call; AGENTS.md, Invariants). Prices from your
+  -- own scans say so.
+  local tail = "as of " .. G.Timestamp(last) .. (last.src == "feed" and "" or " · Auctionator scans")
+  -- The timestamp always goes out; drop optional parts that don't fit.
   local msg = G.PREFIX .. table.concat(parts, " · ")
   for _, p in ipairs(optional) do
     if #msg + #p + #tail + 6 <= G.MAX then msg = msg .. " · " .. p end

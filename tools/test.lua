@@ -445,7 +445,7 @@ check(#m <= 255, "reply fits in one chat message (" .. #m .. " chars)")
 local sum = ns.Summary(ns.Series("13463"))
 check(m:find(ns.Short(sum.last.price), 1, true) ~= nil, "reply shows the current price " .. ns.Short(sum.last.price))
 if ns.UseFeed() then
-  check(m:find("Data by Umbral Market", 1, true) ~= nil, "Umbral prices carry the credit")
+  check(not m:find("Umbral", 1, true), "chat answers leave out the Umbral credit")
   check(m:find("%d%d:%d%d %(") ~= nil, "feed reply has the scan time and its age")
 end
 
