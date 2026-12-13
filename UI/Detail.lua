@@ -5,7 +5,7 @@ local ADDON, ns = ...
 local UI = ns.UI
 local C = UI.C
 
-local HOURLY_TIP = "Hourly prices from the Umbral feed: the last %d hours it scanned"
+local HOURLY_TIP = "Hourly prices from the Umbral feed, the last %d hours. Hours without hourly data show the day's price, dimmed."
 local RANGES = {
   { value = "12H", text = "12H", hours = 12, w = 28, tip = HOURLY_TIP:format(12) },
   { value = "24H", text = "24H", hours = 24, w = 28, tip = HOURLY_TIP:format(24) },
@@ -94,8 +94,12 @@ local function DailyHover(tt, x, e, ovs, v)
   if #ovs > 0 then tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5) end
 end
 
--- Hourly chart: the newest `hours` hours of the feed's hourly series. Hours the feed didn't
--- scan are gaps (no column, the line breaks), not "not listed".
+-- Hourly chart: the newest `hours` hours of the feed's hourly series. An hour with real data
+-- (the feed scanned it, or backfilled this item) is a point or "not listed". Hours without it
+-- (the PC was off) show the day's market price and quantity as dimmed estimates (e.est), left
+-- out of the stats; only hours without a daily value either stay gaps.
+local UMBRAL_DAY0 = 1577836800 -- Umbral days start 00:00 UTC; the feed's day numbers count from 2020-01-01 UTC
+
 local function HourlySpec(key, hours, spec, view)
   local E = ns.Extra
   if not (E and E.Active()) then
@@ -113,39 +117,59 @@ local function HourlySpec(key, hours, spec, view)
   end
   -- The window always spans `hours` hours up to the newest scan, even before the feed's first.
   spec.from, spec.to = meta.n - hours, meta.n - 1
-  local nScans = 0
-  for x = spec.from, spec.to do if meta.scanned[x] then nScans = nScans + 1 end end
-  spec.points, spec.gaps = {}, true
+  local nKnown = 0
+  for x = spec.from, spec.to do if meta.Known(x) then nKnown = nKnown + 1 end end
+  local byx = {}
   for _, e in ipairs(hs) do
     e.x = e.day
-    if e.x >= spec.from then
-      spec.points[#spec.points + 1] = e
-      view[#view + 1] = e
-    end
+    if e.x >= spec.from then byx[e.x] = e; view[#view + 1] = e end
   end
-  if #view == 0 then
+  -- Daily values by day number, for the hours without hourly data.
+  local daily = {}
+  for _, d in ipairs(ns.Series(key)) do if not d.odd and d.price and d.price > 0 then daily[d.day] = d end end
+  local nEst = 0
+  spec.points, spec.gaps = {}, true
+  for x = spec.from, spec.to do
+    local e = byx[x]
+    if not e and not meta.Known(x) then
+      local t = meta.base + x * meta.step
+      local day = math.floor((t - UMBRAL_DAY0) / 86400)
+      local d = daily[day] or daily[day - 1] or daily[day + 1]
+      if d then
+        e = { x = x, day = x, t = t, price = d.price, qty = d.qty, est = true, estDay = d.day, src = "feed" }
+        nEst = nEst + 1
+      end
+    end
+    if e then spec.points[#spec.points + 1] = e end
+  end
+  if #spec.points == 0 then
     spec.message = "Not listed in the last " .. hours .. " hours"
-      .. (nScans < hours and (" (" .. nScans .. " of them scanned).") or ".")
+      .. (nKnown < hours and (" (" .. nKnown .. " of them scanned).") or ".")
     return spec, view
   end
   local fmt = hours > 24 and "%a %H:%M" or "%H:%M"
   spec.labelX = function(x) return date(fmt, meta.base + x * meta.step) end
   spec.onHover = function(tt, x, e, ovs, v)
     tt:SetText(date("%a %d %b, %H:%M", meta.base + x * meta.step))
-    if e then
+    if e and e.est then
+      tt:AddDoubleLine("Day's market price", ns.Money(e.price), 1, 1, 1, 0.8, 0.8, 0.8)
+      if e.qty then tt:AddDoubleLine("Day's average listed", tostring(e.qty), 1, 1, 1, 0.8, 0.8, 0.8) end
+      tt:AddLine("No hourly data for this hour (the feed wasn't running): the day's value, " .. ns.DayDate(e.estDay, "%d %b") .. ".", 0.6, 0.6, 0.6, true)
+      tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5)
+    elseif e then
       tt:AddDoubleLine("Market price", ns.Money(e.price), 1, 1, 1, 1, 1, 1)
       if e.low and e.low < e.price then tt:AddDoubleLine("Cheapest buyout", ns.Money(e.low), 1, 1, 1, 1, e.thin and 0.55 or 1, e.thin and 0.15 or 1) end
       if v.med then tt:AddDoubleLine("vs period median", ns.Pct(e.price / v.med - 1), 1, 1, 1, 1, 1, 1) end
       if e.qty then tt:AddDoubleLine("Listed", tostring(e.qty), 1, 1, 1, 0.8, 0.8, 0.8) end
       tt:AddLine(UI.CREDIT_LINE, 0.5, 0.5, 0.5)
-    elseif meta.scanned[x] then
+    elseif meta.Known(x) then
       tt:AddLine("Not listed this hour", 0.6, 0.6, 0.6)
     else
-      tt:AddLine("No scan this hour: the feed wasn't running", 0.6, 0.6, 0.6, true)
+      tt:AddLine("No data this hour: the feed wasn't running and there's no daily price", 0.6, 0.6, 0.6, true)
     end
   end
   spec.hourly = meta
-  spec.countText = #view .. " of " .. hours .. "h"
+  spec.countText = #view .. " of " .. hours .. "h" .. (nEst > 0 and (", " .. nEst .. " daily") or "")
   return spec, view
 end
 

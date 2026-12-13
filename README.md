@@ -25,7 +25,7 @@ Price data in game: "Data by Umbral Market" (https://umbralmarket.com/forever). 
 **Item page** (the right pane)
 - Header with the price, change against the 14-day median, data source and time, a Watch star and a Search AH button at the auction house.
 - **Overview:** the chart, a stats strip (now, median, low, high, listed, data points) and an advice bar with the verdict and the auction house prices: post at, buy under, the usual price and what a vendor pays.
-- **Chart:** 12H, 24H and 48H hourly ranges, and 7D, 30D, 90D, 1Y and All daily ranges; the market price as a line (or bars), cheapest buyouts as ticks, the period median, the other auction houses as coloured lines and units listed as a volume strip. Hover any day or hour for the details. Hourly ranges show hours the feed didn't scan as gaps.
+- **Chart:** 12H, 24H and 48H hourly ranges, and 7D, 30D, 90D, 1Y and All daily ranges; the market price as a line (or bars), cheapest buyouts as ticks, the period median, the other auction houses as coloured lines and units listed as a volume strip. Hover any day or hour for the details. Hours the feed app didn't scan (the PC was off) are filled: your watchlist, recent items and top flips get the real hourly prices from Umbral, every other item shows that day's price, dimmed.
 - **Market tab:** category, liquidity and demand with the reasons, who uses the item, TSM sales, every auction house's price and listings, and the full flip analysis.
 - **Crafting tab:** the best recipe that makes the item with each reagent's cost, and the recipes that use it.
 
@@ -159,4 +159,4 @@ See `AGENTS.md` for the change workflow, the headless test, install steps and th
 - Umbral's prices are what's listed, not what sold.
 - The demand outlook is a dated estimate. The dates for the spring and summer 2027 content aren't public yet.
 - Crafting doesn't know which recipes you've learned (only your skill level) or recipe cooldowns, such as transmutes and Mooncloth.
-- Hourly prices start with the feed's first hourly scan and keep up to 48 hours.
+- Hourly prices cover the last 48 hours. Hours the feed app missed are backfilled for up to 60 items (watchlist, recent, top flips, saved when you log out or /reload) and drawn from the daily price for the rest.

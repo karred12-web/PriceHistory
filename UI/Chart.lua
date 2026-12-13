@@ -3,7 +3,8 @@
 -- strip. It is generic: the caller passes points and fills the hover tooltip.
 --
 -- chart:SetData(spec)
---   points   { {x, price, low, qty, odd, thin, ...} } sorted by x (a day number or an hour index)
+--   points   { {x, price, low, qty, odd, thin, est, ...} } sorted by x (a day number or an hour index);
+--            est: an estimate (an hour filled from its day's value), drawn dimmed
 --   from, to x range shown (inclusive)
 --   overlays { {label, color, points = { {x, price} }} }
 --   style    "line" or "bars";  volume: draw the volume strip
@@ -201,9 +202,10 @@ function UI.Chart(parent)
         local h = math.max(1, Y(e.price))
         col:SetPoint("BOTTOMLEFT", self.plot, "BOTTOMLEFT", x0, 0)
         col:SetSize(cw, h)
-        if e.odd then col:SetColorTexture(C.odd[1], C.odd[2], C.odd[3], bars and 0.6 or 0.3)
-        elseif e.price > hi then col:SetColorTexture(1, 0.35, 0.2, bars and 0.9 or 0.35)
-        else col:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], bars and 0.85 or 0.13) end
+        local dim = e.est and 0.35 or 1
+        if e.odd then col:SetColorTexture(C.odd[1], C.odd[2], C.odd[3], (bars and 0.6 or 0.3) * dim)
+        elseif e.price > hi then col:SetColorTexture(1, 0.35, 0.2, (bars and 0.9 or 0.35) * dim)
+        else col:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], (bars and 0.85 or 0.13) * dim) end
         if e.low and e.low < e.price * 0.97 then
           local tk = acquire("ticks", "OVERLAY")
           local tw = math.min(cw, 12)
@@ -215,7 +217,7 @@ function UI.Chart(parent)
           local vb = acquire("vbars", "ARTWORK", nil, self.vol)
           vb:SetPoint("BOTTOMLEFT", self.vol, "BOTTOMLEFT", x0, 0)
           vb:SetSize(cw, math.max(1, e.qty / maxQ * VH))
-          vb:SetColorTexture(C.volume[1], C.volume[2], C.volume[3], 0.6)
+          vb:SetColorTexture(C.volume[1], C.volume[2], C.volume[3], e.est and 0.22 or 0.6)
         end
       end
     end
@@ -266,10 +268,13 @@ function UI.Chart(parent)
       if e.x >= from and e.x <= to then
         local cx, cy = X(e.x), Y(e.price)
         if not e.odd then
-          if prev and not bars and not (spec.gaps and e.x - prev[3] > 1) then seg(self.plot, prev[1], prev[2], cx, cy, C.gold, 2, 1) end
-          prev = { cx, cy, e.x }
+          if prev and not bars and not (spec.gaps and e.x - prev[3] > 1) then
+            local est = e.est or prev[4]
+            seg(self.plot, prev[1], prev[2], cx, cy, C.gold, est and 1.5 or 2, est and 0.4 or 1)
+          end
+          prev = { cx, cy, e.x, e.est }
         end
-        if (dots and not bars) or e.odd then
+        if ((dots and not bars) or e.odd) and not e.est then
           local d = acquire("dots", "OVERLAY")
           d:SetSize(e.odd and 5 or 4, e.odd and 5 or 4)
           d:SetPoint("CENTER", self.plot, "BOTTOMLEFT", cx, cy)
