@@ -433,6 +433,38 @@ do
     if _G["GameTooltipTextLeft" .. i].font ~= GameTooltipText or _G["GameTooltipTextRight" .. i].font ~= GameTooltipText then fonts = false end
   end
   check(fonts and _G["GameTooltipTextLeft2"].font == nil, "our lines (only ours) use the tooltip's body font")
+  -- "(outdated)" after the data time, once the feed's next scan should have reached this PC.
+  local D = ns.Data
+  local nxt0, every0, scanned0, ts0, n0 = D.next, D.every, D.scanned, D.ts, #L
+  local function header(nxt, every, scanned)
+    D.next, D.every = nxt, every
+    if scanned then D.scanned = scanned end
+    GameTooltip.lines = { "Dreamfoil", "Vendor  ||  12c" }
+    tooltipCB(GameTooltip, { id = 13463 })
+    D.next, D.every, D.scanned, D.ts = nxt0, every0, scanned0, ts0
+    return GameTooltip.lines[4] or "", #GameTooltip.lines
+  end
+  local fresh, nf = header(time() + 600)
+  local stale, nst = header(time() - 1)
+  print("  current:", fresh)
+  print("  overdue:", stale)
+  check(not fresh:find("outdated", 1, true) and fresh:find("^|c%x+Price History|r  ||  per unit · ") ~= nil,
+    "no \"(outdated)\" while the next scan isn't due")
+  if feed then
+    check(stale == fresh .. " " .. UI.ORANGE .. "(outdated)|r", "\"(outdated)\" follows the data time once the next scan is due")
+    check(nf == n0 and nst == n0, "the mark adds no line to the tooltip")
+    local now = time()
+    check(header(nil, 3600, now - 3601):find("(outdated)", 1, true) ~= nil and not header(nil, 3600, now - 3000):find("outdated", 1, true),
+      "without a next time, the scan time plus the feed's interval decides")
+  else
+    check(stale == fresh, "Auctionator prices are never marked outdated")
+  end
+  if feed and ns.SetSource("auctionator") then
+    local own = header(time() - 1)
+    ns.SetSource("external")
+    print("  own scans:", own)
+    check(not own:find("outdated", 1, true), "prices from your own Auctionator scans aren't marked, even with the feed overdue")
+  end
   if EXTRA or ns.UseFeed() then
     check(has("\nUnits listed  ||  %d") or has("\nSold per day  ||  ~"), "tooltip shows units listed or sold per day from the feed")
   end

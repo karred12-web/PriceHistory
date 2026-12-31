@@ -56,7 +56,11 @@ local function AddInfo(tt, link, id)
   end
   local function note(text, c) c = c or N; tt:AddLine(text, c[1], c[2], c[3], true) end
   tt:AddLine(" ")
-  tt:AddDoubleLine(UI.GOLD .. "Price History|r", "per unit · " .. ns.DataWhen(last), 1, 1, 1, N[1], N[2], N[3])
+  -- A feed price is outdated once the next scan should have reached this PC: the game reads the
+  -- feed files only when the interface loads, so the newer prices wait for a reload.
+  local nxt = last.src == "feed" and ns.NextData()
+  local old = nxt and time() >= nxt and (" " .. UI.ORANGE .. "(outdated)|r") or ""
+  tt:AddDoubleLine(UI.GOLD .. "Price History|r", "per unit · " .. ns.DataWhen(last) .. old, 1, 1, 1, N[1], N[2], N[3])
   -- The latest day's price: the feed's average of the cheapest 15% of listings, or Auctionator's
   -- lowest buyout. Then the median of the 14 days before it, and how far today is from that.
   row(last.src == "feed" and "Market price (cheapest 15%)" or "Lowest buyout", Coins(last.price))
